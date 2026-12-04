@@ -3,6 +3,8 @@ import type { APIClient, PageResult, ProcedureKey } from "./typed-procedures";
 
 export interface TrpcLikeClientOptions {
   url?: string;
+  /** Use the War Era cache gateway by default; unsupported procedures fall back to the official API. */
+  cache?: boolean;
   apiKey?: string;
   logger?: boolean;
   fetch?: typeof fetch;
@@ -101,6 +103,9 @@ type UntypedClient = {
 };
 
 const MAX_MAX_BATCH_SIZE = 50;
+const DEFAULT_TRPC_URL = "https://api2.warera.io/trpc";
+const CACHE_GATEWAY_TRPC_URL = "https://gateway.warerastats.io/trpc/";
+const CACHE_GATEWAY_ORIGIN = "https://gateway.warerastats.io";
 // 409 (tRPC CONFLICT) is not transient, so it is not retried.
 const DEFAULT_RETRYABLE_STATUS_CODES = [408, 425, 429, 500, 502, 503, 504];
 // Statuses whose wait the server may announce, see getServerRetryDelayMs.
@@ -641,6 +646,58 @@ function createBatchLoggingFetch(
   }) as unknown as typeof fetch;
 }
 
+function createCacheGatewayFetch(origFetch: typeof fetch, baseUrl: string): typeof fetch {
+  const gatewayBase = new URL(baseUrl, DEFAULT_TRPC_URL);
+  const gatewayBasePath = gatewayBase.pathname.replace(/\/+$/, "");
+  if (gatewayBase.origin !== CACHE_GATEWAY_ORIGIN || gatewayBasePath !== "/trpc") return origFetch;
+
+  const unsupportedMethods = new Set<string>();
+  return (async (input: RequestInfo | URL, init?: RequestInit) => {
+    let requestUrl: URL;
+    try {
+      requestUrl = new URL(getFetchUrl(input), gatewayBase);
+    } catch {
+      return origFetch(input as any, init as any);
+    }
+
+    const requestPath = requestUrl.pathname;
+    const pathPrefix = `${gatewayBasePath}/`;
+    if (requestUrl.origin !== gatewayBase.origin || !requestPath.startsWith(pathPrefix)) {
+      return origFetch(input as any, init as any);
+    }
+
+    const methodsSegment = requestPath.slice(pathPrefix.length);
+    let methods: string[];
+    try {
+      methods = decodeURIComponent(methodsSegment).split(",");
+    } catch {
+      return origFetch(input as any, init as any);
+    }
+
+    const officialUrl = new URL(DEFAULT_TRPC_URL);
+    officialUrl.pathname = `${officialUrl.pathname.replace(/\/+$/, "")}/${methodsSegment.replace(/^\/+/, "")}`;
+    officialUrl.search = requestUrl.search;
+    const officialInput: RequestInfo | URL = typeof input === "string"
+      ? officialUrl.toString()
+      : input instanceof URL
+        ? officialUrl
+        : new Request(officialUrl, input.clone());
+
+    if (methods.some((method) => unsupportedMethods.has(method))) {
+      return origFetch(officialInput as any, init as any);
+    }
+
+    const response = await origFetch(input as any, init as any);
+    if (response.status !== 400) return response;
+
+    const unknownMethod = /^unknown method: ([^\r\n]+)\r?\n?$/.exec(await response.clone().text());
+    if (!unknownMethod || !methods.includes(unknownMethod[1])) return response;
+
+    unsupportedMethods.add(unknownMethod[1]);
+    return origFetch(officialInput as any, init as any);
+  }) as unknown as typeof fetch;
+}
+
 // Statuses whose response has no body by definition.
 const NULL_BODY_STATUS_CODES = new Set([101, 103, 204, 205, 304]);
 
@@ -732,7 +789,8 @@ function createAbortableQuery(query: UntypedClient["query"]): UntypedClient["que
  * (e.g. `article.getArticleById`) and calls the underlying client's `query(path, input)`.
  *
  * @param options - Configuration options for the API client
- * @param options.url - The base URL used by the HTTP batch link; defaults to https://api2.warera.io/trpc
+ * @param options.url - The base URL used by the HTTP batch link; defaults to https://api2.warera.io/trpc, or the War Era Gateway when `cache` is true
+ * @param options.cache - Use the War Era Gateway when `url` is not set; unknown procedures fall back to the official API
  * @param options.apiKey - Optional API key to include as `x-api-key` header
  * @param options.logger - Pass `true` to add `loggerLink`; disabled by default
  * @param options.fetch - Optional fetch implementation to use for requests
@@ -748,13 +806,15 @@ function createAbortableQuery(query: UntypedClient["query"]): UntypedClient["que
  */
 export function createAPIClient(options?: TrpcLikeClientOptions): APIClient {
   const appliedRateLimit = options?.rateLimit ?? (options?.apiKey ? 200 : 100);
+  const url = options?.url ?? (options?.cache ? CACHE_GATEWAY_TRPC_URL : DEFAULT_TRPC_URL);
   const baseFetch = options?.fetch ?? (globalThis as any).fetch;
   const loggedFetch = createBatchLoggingFetch(baseFetch, options?.logBatches);
   // Inside the rate limiter, so the time a request waits in the queue does not count.
   const timeoutFetch = createTimeoutFetch(loggedFetch, options?.timeoutMs);
   const rateLimitedFetch = createRateLimitedFetch(timeoutFetch, appliedRateLimit, options?.rateLimit === undefined);
   const retryFetch = createRetryFetch(rateLimitedFetch, options?.retry);
-  const jsonErrorFetch = createJsonErrorFetch(retryFetch);
+  const gatewayFetch = options?.cache ? createCacheGatewayFetch(retryFetch, url) : retryFetch;
+  const jsonErrorFetch = createJsonErrorFetch(gatewayFetch);
   const responseTypes = getResponseStatusCodes();
   const voidInputProcedures = new Set([
     ...VOID_INPUT_PROCEDURES,
@@ -765,7 +825,7 @@ export function createAPIClient(options?: TrpcLikeClientOptions): APIClient {
     links: [
       ...(options?.logger === true ? [loggerLink()] : []),
       httpBatchLink({
-        url: options?.url ?? "https://api2.warera.io/trpc",
+        url,
         fetch: jsonErrorFetch,
         maxItems: normalizeMaxBatchSize(options?.maxBatchSize),
         // Queries go out as POST with the input in the body, so long inputs never hit a URL limit.

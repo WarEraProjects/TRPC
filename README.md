@@ -69,6 +69,19 @@ main().catch((err) => {
 });
 ```
 
+### Cache gateway
+Pass `cache: true` to route through the War Era Gateway. It requires an API key. When the gateway
+rejects an unknown procedure, this client retries it against the official API and remembers that
+procedure for the rest of the client instance. An explicit `url` takes precedence over the
+gateway default.
+
+```ts
+const client = createAPIClient({
+  apiKey: process.env.WARERA_API_KEY,
+  cache: true,
+});
+```
+
 ### Rate limit
 The API allows 100 requests per minute without a key and 500 with one (measured in November 2026).
 A batch of calls counts as one request, so calls made together are cheaper than calls made one
