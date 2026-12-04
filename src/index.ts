@@ -9,6 +9,7 @@ export {
     createAPIClient as createTrpcLikeClient,
     VOID_INPUT_PROCEDURES
 } from "./trpc-client";
+export { client, initAPIClient } from "./client-registry";
 export type {
     TrpcLikeClientOptions as APIClientOptions,
     /**
