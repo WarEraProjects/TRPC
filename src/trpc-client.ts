@@ -771,11 +771,14 @@ export function createAPIClient(options?: TrpcLikeClientOptions): APIClient {
         // Queries go out as POST with the input in the body, so long inputs never hit a URL limit.
         methodOverride: "POST",
         headers() {
-          return {
-            ...(options?.headers ?? {}),
-            ...(options?.apiKey ? { "x-api-key": options.apiKey } : {}),
-            ...({ "rt" : responseTypes })
-          };
+          const headers = new Headers(options?.headers);
+          if (options?.apiKey) headers.set("x-api-key", options.apiKey);
+          headers.set("rt", responseTypes);
+          const normalizedHeaders: Record<string, string> = Object.create(null);
+          headers.forEach((value, name) => {
+            normalizedHeaders[name] = value;
+          });
+          return normalizedHeaders;
         }
       })
     ]
