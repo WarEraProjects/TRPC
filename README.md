@@ -69,6 +69,26 @@ main().catch((err) => {
 });
 ```
 
+### Package-managed clients
+Use `initAPIClient` to register a client once and import the shared `client` proxy. The first
+registration for a key wins; pass `false` as the third argument for a named client that should
+not replace the default. Without a registered default, the proxy waits until a default procedure
+is called, then lazily reads `process.env.WARERA_API_KEY` in Node.js when available.
+
+```ts
+import { client, initAPIClient } from "@wareraprojects/api";
+
+initAPIClient({ apiKey: process.env.WARERA_API_KEY });
+initAPIClient({ apiKey: process.env.WARERA_API_KEY }, "main", false);
+
+const country = await client.country.getAllCountries();
+const user = await client.main.user.getUserLite({ userId: "user-id" });
+```
+
+Calling `initAPIClient(options, key, true)` makes that named client the default. `client.default`
+always accesses the current default explicitly. Keys longer than 20 characters are stored under a
+short hash; this is only a compact registry name, not secret storage.
+
 ### Rate limit
 The API allows 100 requests per minute without a key and 500 with one (measured in November 2026).
 A batch of calls counts as one request, so calls made together are cheaper than calls made one
