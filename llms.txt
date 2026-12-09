@@ -1,0 +1,11 @@
+# @wareraprojects/api
+
+> Typed TypeScript client for the WarEra.io tRPC API. It includes request batching, rate limiting, transient retries, and cursor pagination.
+
+Start with the AI usage guide for procedure discovery, request efficiency, authentication, and bounded pagination. Use the installed package's TypeScript declarations to confirm procedure names, inputs, and results for your version.
+
+## Documentation
+
+- [AI usage guide](https://github.com/WarEraProjects/TRPC/blob/main/docs/AI_USAGE.md)
+- [README](https://github.com/WarEraProjects/TRPC/blob/main/README.md)
+- [Auto-pagination guide](https://github.com/WarEraProjects/TRPC/blob/main/docs/AUTO_PAGINATION.md)
