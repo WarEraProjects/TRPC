@@ -41,6 +41,10 @@ of its own version.
 project's own TypeScript and the installer's settings, npm adds a compatible TypeScript for it
 or reports a peer conflict.
 
+## AI usage guide
+
+For AI coding agents, see the [AI usage guide](./docs/AI_USAGE.md) for typed procedure discovery, request batching, and bounded pagination. The repository also provides an [llms.txt index](https://github.com/WarEraProjects/TRPC/blob/main/llms.txt).
+
 ## Usage
 ```ts
 import { createAPIClient } from "@wareraprojects/api";
