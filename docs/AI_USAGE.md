@@ -53,6 +53,8 @@ export async function getRecentArticleTitles(signal?: AbortSignal) {
 }
 ```
 
+For transaction backfills, see [Fetching and caching transaction history](./TRANSACTION_FETCHING.md) for batch scheduling, cursor checkpoints, and a custom `fetch` cache.
+
 ## Verify the integration
 
 Type-check against the installed package before making live requests. For SDK changes, `npm run typecheck` and `npm test` work offline with dependencies installed. Use a bounded live check when you need to verify server behavior. Follow the [WarEra API terms described in the README](../README.md#terms-of-use) and use supported procedures with API-key authentication where required.
