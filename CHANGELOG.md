@@ -24,6 +24,8 @@
 - `EmployeeEventModifier.delta` is optional: an `"away"` modifier has none.
 
 ### Added
+- `createAPIClient` accepts `cache: true` to use the War Era Gateway. Procedures the gateway
+  rejects as unknown are retried against the official API and remembered for that client.
 - `ranking.getRankingPage` pages through a whole ranking by cursor, also with `autoPaginate`,
   and can keep the players of one country or MU. Its `limit` runs from 1 to 50 (20 without
   it). `ranking.getRankingAround` returns one entry with its neighbours. New types:
