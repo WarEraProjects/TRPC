@@ -7,10 +7,12 @@ export {
      * @deprecated Use createAPIClient instead
      */
     createAPIClient as createTrpcLikeClient,
+    isAPIError,
     VOID_INPUT_PROCEDURES
 } from "./trpc-client";
 export { client, initAPIClient } from "./client-registry";
 export type {
+    APIError,
     TrpcLikeClientOptions as APIClientOptions,
     /**
      * @deprecated Use APIClientOptions instead

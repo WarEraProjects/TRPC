@@ -120,6 +120,28 @@ counts as a transient failure, so it is retried like a dropped connection.
 const client = createAPIClient({ apiKey, timeoutMs: 15000 });
 ```
 
+### Errors
+A failed call rejects with an `APIError`. Check for it with `isAPIError`; there is no need to
+install `@trpc/client` for its error class.
+
+```ts
+import { isAPIError } from "@wareraprojects/api";
+
+try {
+  await client.user.getUserLite({ userId });
+} catch (error) {
+  if (!isAPIError(error)) throw error;
+  if (error.data?.code === "NOT_FOUND") console.log("no such user");
+  else console.log(error.message, error.data?.httpStatus);
+}
+```
+
+`data` holds the call's tRPC code and HTTP status, and `error.meta?.response` is the response of
+its batch, for headers such as `ratelimit-reset`. Without a usable answer `data` is missing and
+`cause` tells why: a `TimeoutError` after `timeoutMs`, the reason the signal was aborted with (an
+`AbortError` by default), or the network error. A request that failed for a transient reason has
+been retried by then, unless the server asked for a longer wait than `retry.maxDelayMs`.
+
 ## Custom endpoint constraints
 
 - `election.getElections` requires `countryId`, `partyId`, or both.
