@@ -6,7 +6,7 @@ Start with the AI usage guide for procedure discovery, request efficiency, authe
 
 ## Documentation
 
-- [AI usage guide](https://github.com/WarEraProjects/TRPC/blob/main/docs/AI_USAGE.md)
-- [README](https://github.com/WarEraProjects/TRPC/blob/main/README.md)
-- [Auto-pagination guide](https://github.com/WarEraProjects/TRPC/blob/main/docs/AUTO_PAGINATION.md)
-- [Transaction fetching and caching](https://github.com/WarEraProjects/TRPC/blob/main/docs/TRANSACTION_FETCHING.md)
+- [AI usage guide](https://raw.githubusercontent.com/WarEraProjects/TRPC/main/docs/AI_USAGE.md)
+- [README](https://raw.githubusercontent.com/WarEraProjects/TRPC/main/README.md)
+- [Auto-pagination guide](https://raw.githubusercontent.com/WarEraProjects/TRPC/main/docs/AUTO_PAGINATION.md)
+- [Transaction fetching and caching](https://raw.githubusercontent.com/WarEraProjects/TRPC/main/docs/TRANSACTION_FETCHING.md)
