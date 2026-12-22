@@ -280,6 +280,9 @@ function getServerRateLimit(response: Response): number | null {
   return (limit * 60) / windowSeconds;
 }
 
+// 20 starts a second. 20 ms apart was hardly quicker in simulation and had twice as many requests in flight.
+const FAST_SPACING_MS = 50;
+
 /**
  * Space request starts `60000 / rateLimit` ms apart. Requests do not wait for the
  * previous response, so a slow or stalled request does not hold back the queue.
@@ -288,6 +291,13 @@ function getServerRateLimit(response: Response): number | null {
  * or the server answers 429, the queue holds until `ratelimit-reset`. With
  * `followServer` the spacing also follows the server's limit, so a key with a higher
  * limit than `rateLimit` gets its full rate after the first response.
+ *
+ * With `followServer` the queue also uses the requests left in the window a response reports.
+ * While more than half of them are left, requests start at most 50 ms apart. After that the
+ * rest is spread evenly until the window ends, but at most twice the usual spacing apart:
+ * when another client has used up most of the window, a single call must not wait for its
+ * share. From the moment the window may have ended, the usual spacing applies until an answer
+ * reports the next one. With nothing left the queue waits.
  *
  * A request whose signal aborts while it waits leaves the queue at once.
  *
@@ -309,24 +319,78 @@ export function createRateLimitedFetch(origFetch?: typeof fetch, rateLimit = 100
   let timer: ReturnType<typeof setTimeout> | undefined;
   let lastTime = -Infinity;
   let pausedUntil = 0;
+  // The window the server last reported: the latest and the earliest moment it can end, its size, the
+  // lowest number of requests left in an answer, and that number less the ones on their way.
+  let windowEnd = -Infinity;
+  let sureUntil = -Infinity;
+  let windowLimit = 0;
+  let lowest = 0;
+  let left = 0;
+  let started = 0;
+  let settled = 0;
+  // A failed request may have been counted all the same, and no answer will tell.
+  let failed = false;
 
-  const observe = (response: Response) => {
+  /** `startedAt` is when the answered request started, `startedAfter` how many have started since. */
+  const observe = (response: Response, startedAt: number, startedAfter: number) => {
+    const now = performance.now();
+    const remaining = Number(response.headers.get("ratelimit-remaining") ?? NaN);
+    const windowMs = Number(response.headers.get("ratelimit-reset") ?? NaN) * 1000;
+    // The reset counts from when the request arrived, and is rounded up to a whole second.
+    const earliestEnd = startedAt + windowMs - 1000;
+    const latestEnd = now + windowMs;
+    // A late answer from an earlier window says nothing about the present one.
+    if (latestEnd < sureUntil || (now >= windowEnd && earliestEnd < windowEnd)) return response;
+
     if (followServer) {
       const serverRateLimit = getServerRateLimit(response);
       if (serverRateLimit !== null) delayMs = rateLimitDelayMs(serverRateLimit);
     }
-    const remaining = Number(response.headers.get("ratelimit-remaining") ?? NaN);
-    const resetMs = response.status === 429
-      ? getServerRetryDelayMs(response)
-      : Number(response.headers.get("ratelimit-reset") ?? NaN) * 1000;
-    if ((response.status === 429 || remaining <= 0) && resetMs !== null && Number.isFinite(resetMs)) {
-      pausedUntil = Math.max(pausedUntil, performance.now() + resetMs);
+    const reported = followServer && remaining >= 0 && windowMs > 0 && Number.isFinite(windowMs);
+    if (reported) {
+      // The server counts a request when it arrives, so its number lacks the ones that started later.
+      const counted = remaining - startedAfter;
+      if (earliestEnd >= windowEnd) {
+        // The first answer of a new window.
+        [windowEnd, sureUntil, lowest, left, failed] = [latestEnd, earliestEnd, remaining, counted, false];
+      } else {
+        // Answers arrive out of order: within a window the lower count and the narrower end are the right ones.
+        [windowEnd, sureUntil] = [Math.min(windowEnd, latestEnd), Math.max(sureUntil, earliestEnd)];
+        [lowest, left] = [Math.min(lowest, remaining), Math.min(left, counted)];
+      }
+      // With nothing under way every request is counted, which ends a miscount from requests that arrived out of order.
+      if (settled === started && !failed) left = lowest;
+      windowLimit = Number(response.headers.get("ratelimit-limit") ?? NaN);
+    }
+    if (response.status === 429 || remaining <= 0) {
+      // The wait the server asks for, or else until the window ends. Without either there is nothing to wait for.
+      const retryAfterMs = response.headers.has("retry-after") ? getServerRetryDelayMs(response) : null;
+      if (retryAfterMs === null && now < windowEnd) left = Math.min(left, 0);
+      else if (now + (retryAfterMs ?? windowMs) > pausedUntil) pausedUntil = now + (retryAfterMs ?? windowMs);
+    }
+    if (reported) {
+      // The next start may be waiting for the longer spacing that was right before.
+      clearTimeout(timer);
+      timer = undefined;
+      schedule();
     }
     return response;
   };
 
   // A monotonic clock: with Date.now(), a system clock set back by an hour stops the queue for an hour.
-  const nextWait = () => Math.max(0, delayMs - (performance.now() - lastTime), pausedUntil - performance.now());
+  const nextWait = () => {
+    const now = performance.now();
+    // Nothing left. Dividing by it below would give an infinite wait, which Node cuts to 1 ms.
+    if (now < windowEnd && left <= 0) return Math.max(windowEnd, pausedUntil) - now;
+    let gap = delayMs;
+    // Past `sureUntil` a request may already count for the next window, so the usual spacing applies.
+    if (now < sureUntil) {
+      gap = left > windowLimit / 2
+        ? Math.min(delayMs, FAST_SPACING_MS)
+        : Math.min(2 * delayMs, (sureUntil - now) / left);
+    }
+    return Math.max(0, gap - (now - lastTime), pausedUntil - now);
+  };
 
   const dispatch = () => {
     timer = undefined;
@@ -335,12 +399,25 @@ export function createRateLimitedFetch(origFetch?: typeof fetch, rateLimit = 100
     const item = queue.shift();
     if (!item) return;
     if (item.onAbort) item.signal?.removeEventListener("abort", item.onAbort);
-    lastTime = performance.now();
+    const startedAt = (lastTime = performance.now());
+    left--;
+    const order = ++started;
     // A fetch that throws synchronously rejects this item instead of escaping the queue.
     // cast to any to satisfy overloads on fetch implementations
     Promise.resolve()
       .then(() => f(item.args[0] as any, item.args[1]))
-      .then(observe)
+      .then(
+        (response) => {
+          // Counted together with its answer: of two that come in at once, the first must not pass for the last.
+          settled++;
+          return observe(response, startedAt, started - order);
+        },
+        (error) => {
+          settled++;
+          failed = true;
+          throw error;
+        }
+      )
       .then(item.resolve, item.reject);
     schedule();
   };

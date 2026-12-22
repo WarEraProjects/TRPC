@@ -97,9 +97,16 @@ characters are stored under a short hash; this is only a compact registry name, 
 ### Rate limit
 The API allows 100 requests per minute without a key and 500 with one (measured in November 2026).
 A batch of calls counts as one request, so calls made together are cheaper than calls made one
-after another. Without the `rateLimit` option the client starts at 200 requests per minute with a
-key, otherwise 100, and then follows the `ratelimit-policy` header. When `ratelimit-remaining`
-reaches 0 or the server answers 429, the client holds further requests until `ratelimit-reset`.
+after another.
+
+Without the `rateLimit` option the client follows the window the server reports. It starts at 200
+requests per minute with a key, otherwise 100, and takes the limit from the `ratelimit-policy`
+header. While more than half of the window's requests are left, requests start 50 ms apart, so a
+short job is done quickly. After that the rest is spread over the remaining time, at most twice
+the even spacing apart, so a long crawl keeps moving.
+When `ratelimit-remaining` reaches 0 or the server answers 429, the client holds further requests
+until `ratelimit-reset`.
+
 Setting `rateLimit` fixes the spacing to that value; the pause on an exhausted window still applies.
 
 ### Cancellation and timeouts
