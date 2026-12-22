@@ -4,13 +4,13 @@
 
 Use one long-lived `createAPIClient` instance and call `transaction.getPaginatedTransactions` with `limit: 100`. Start up to 50 independent page calls together on that client. The SDK can send them in one HTTP batch, which counts as one request against the API rate limit. Queue one page per active scan in each round. When a scan finishes, fill its slot from the backlog for the next round.
 
-A full batch can return up to 5,000 transactions (100 per batch item × 50 items per batch). At 200 full batches per minute, the theoretical ceiling is **1,000,000 transactions per minute**. The SDK starts at 200 HTTP requests per minute with an API key and follows the server's reported limit by default. Actual throughput depends on batch occupancy, page sizes, response times, rate limits, and how fast your app can write the results. Count unique transactions when measuring throughput across overlapping scans.
+A full batch can return up to 5,000 transactions (100 per batch item × 50 items per batch), so the ceiling is the server's request limit × 5,000 per rate-limit window. The SDK starts at 200 HTTP requests per minute with an API key and then follows the server's `ratelimit-policy` header; the README's [Rate limit](../README.md#rate-limit) section lists the current limits. Actual throughput depends on batch occupancy, page sizes, response times, rate limits, and how fast your app can write the results. Count unique transactions when measuring throughput across overlapping scans. Every player and integration shares the API, so fetch only the histories you need instead of running at the ceiling.
 
-The next page of a scan needs the `nextCursor` from the preceding page. For a single player's history, the current typed endpoint offers entity, item, and transaction-type filters, and no from/to timestamps. `cursorEnd` stops an existing scan at its lower date boundary. Starting at a historical week requires a cursor obtained from the server. For one player and a fixed set of transaction types, run one scan per type. For a complete history, use this partition only if the types cover every row you need; otherwise include an unfiltered crawl or resume from verified checkpoints.
+The next page of a scan needs the `nextCursor` from the preceding page. For a single player's history, the current typed endpoint offers entity, item, and transaction-type filters, and no from/to timestamps. `cursorEnd` stops an existing scan at its lower date boundary. Starting at a historical week requires a cursor obtained from the server. `transactionType` takes one type or an array, so one scan can read several types; run one scan per type when you want them fetched in parallel. For a complete history, use this partition only if the types cover every row you need; otherwise include an unfiltered crawl or resume from verified checkpoints.
 
 ### Example for independent player or transaction-type histories
 
-This example starts one page per active scan together. It yields each nonempty page for incremental writes. Save the cursor alongside the rows and filters if you need to resume after a restart. Use `_id` as the upsert key when storing histories that may include the same transaction.
+This example starts one page per active scan together. It yields each nonempty page for incremental writes. A scan whose page call fails is yielded once as `{ input, error }` and stops; its `input.cursor` is where to resume it. A scan also stops after a page whose `nextCursor` has a missing part, as `autoPaginate` does. Save the cursor alongside the rows and filters if you need to resume after a restart. Use `_id` as the upsert key when storing histories that may include the same transaction.
 
 ```ts
 import { createAPIClient, type InputFor } from "@wareraprojects/api";
@@ -18,8 +18,11 @@ import { createAPIClient, type InputFor } from "@wareraprojects/api";
 const client = createAPIClient({ apiKey: process.env.WARERA_API_KEY });
 
 type TransactionInput = InputFor<"transaction.getPaginatedTransactions">;
-type TransactionType = Extract<TransactionInput["transactionType"], string>;
-type Scan = { userId: string; transactionType?: TransactionType; cursor?: string };
+type Scan = {
+  userId: string;
+  transactionType?: TransactionInput["transactionType"];
+  cursor?: string;
+};
 
 export async function* fetchPlayerTransactions(
   scans: readonly Scan[],
@@ -38,22 +41,33 @@ export async function* fetchPlayerTransactions(
     }
     if (active.length === 0) return;
 
-    const results = await Promise.all(active.map(async (scan) => ({
-      scan,
-      page: await client.transaction.getPaginatedTransactions(
-        { ...scan.input, limit: 100 },
-        { signal },
-      ),
-    })));
+    // Catch per call, so one failed page does not discard the rest of the round.
+    const results = await Promise.all(active.map(async (scan) => {
+      try {
+        const page = await client.transaction.getPaginatedTransactions(
+          { ...scan.input, limit: 100 },
+          { signal },
+        );
+        return { scan, page };
+      } catch (error) {
+        return { scan, error };
+      }
+    }));
 
     active = [];
-    for (const { scan, page: { items, nextCursor } } of results) {
+    for (const { scan, page, error } of results) {
+      if (!page) {
+        yield { input: scan.input, error };
+        continue;
+      }
+      const { items, nextCursor } = page;
       if (items.length === 0) continue;
       if (nextCursor && scan.seenCursors.has(nextCursor)) {
         throw new Error(`Repeated transaction cursor for ${scan.input.userId}`);
       }
       yield { input: scan.input, items, nextCursor };
-      if (nextCursor) {
+      if (nextCursor &&
+          (nextCursor.startsWith("v2.") || !nextCursor.split("|").includes("undefined"))) {
         scan.seenCursors.add(nextCursor);
         active.push({ ...scan, input: { ...scan.input, cursor: nextCursor } });
       }
