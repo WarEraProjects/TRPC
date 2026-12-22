@@ -33,7 +33,8 @@ function defaultOptions(): TrpcLikeClientOptions {
 }
 
 /**
- * Register and return a reusable client. The first options for a key win.
+ * Register and return a reusable client. The first options for a key win, also those of a default
+ * that a call created before, so register before the first call.
  * A key that is also an API group, such as `"user"`, is a type error: `client.user` would be that
  * client and no longer the default client's group.
  */

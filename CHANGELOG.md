@@ -127,6 +127,8 @@
   docs.
 
 ### Fixed
+- The `apiKey` option replaces an API key given in `headers` whatever its casing. With
+  `headers: { "X-API-Key": ... }` next to `apiKey` both values were sent as one.
 - An error answer in JSON that is not a tRPC answer, such as a rate limiter's or a gateway's,
   keeps its HTTP status in `error.data` and the server's message in `error.message`. It used to
   fail as "Unable to transform response from server" without either. The headers of such an
@@ -144,7 +146,7 @@
   - `InputFor` and `ResponseFor` accept the packaged custom procedures, as `PageResult` does:
     `ResponseFor<"alliance.getById">`.
   - `InputFor` keeps the pagination options when it is given several keys at once.
-  - `client._ce<T>()` accepts an interface as well as a type alias.
+  - `client._ce<T>()` accepts an interface as well as a type alias, also with optional entries.
   - `signal` accepts `undefined`, so `{ signal: maybeSignal }` compiles with
     `exactOptionalPropertyTypes`.
 - Auto-pagination:

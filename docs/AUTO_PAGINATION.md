@@ -158,6 +158,8 @@ type ArticlePage = {
 };
 ```
 
+A page has these two fields only. What else a response carries, such as `ranking` on the first page of `ranking.getRankingPage` or `mus` on `muSponsorship.getActiveByCountryPaginated`, comes with a regular call.
+
 `cursor` is the server's `nextCursor`. When `maxPages` or `cursorEnd` ends the crawl, the last page still carries it, and passing it as `cursor` resumes from there.
 
 `PageResult` takes the packaged custom procedures too, such as `PageResult<"giveaway.getManyPaginated">`.
@@ -288,8 +290,9 @@ for await (const page of iterator) {
 
 ## Rate Limiting
 
-The rate limit counts HTTP requests. The pages of one crawl are requested one after another, so each is a request of its own unless it shares a batch with other calls made in the same tick; requests are queued and delayed as needed. The client
-follows the limit the server reports, see [Rate limit](../README.md#rate-limit) in the README.
+The rate limit counts HTTP requests. The pages of one crawl are requested one after another, so each is a request of its own unless it shares a batch with other calls made in the same tick; requests are queued and delayed as needed. By default the
+first pages follow each other quickly, and a long crawl is spread over the window the server
+reports, see [Rate limit](../README.md#rate-limit) in the README.
 
 ## Termination Conditions
 
@@ -315,7 +318,7 @@ Leaving the loop with `break` needs no signal; no further page is requested.
 
 ## Error Handling
 
-Errors during pagination will throw and stop the iteration:
+Errors during pagination will throw and stop the iteration. [Errors](../README.md#errors) in the README says what they hold:
 
 ```typescript
 import { createAPIClient } from "@wareraprojects/api";

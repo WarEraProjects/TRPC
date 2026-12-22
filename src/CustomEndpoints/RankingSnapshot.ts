@@ -40,7 +40,7 @@ export type RankingSnapshotGetPreviousRanksInput = {
 };
 
 export type RankingSnapshotCustomEndpoints = {
-	/** Ranks in every ranking over the last 11 days. Answers without an API key. */
+	/** Ranks over the last 11 days, in the rankings where the entity had one. Answers without an API key. */
 	"rankingSnapshot.getEntityRecentRanks": {
 		input: RankingSnapshotGetEntityRecentRanksInput;
 		output: RankingSnapshotRecentRanks;
