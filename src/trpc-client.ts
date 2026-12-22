@@ -318,14 +318,19 @@ export function createRateLimitedFetch(origFetch?: typeof fetch, rateLimit = 100
   let timer: ReturnType<typeof setTimeout> | undefined;
   let lastTime = -Infinity;
   let pausedUntil = 0;
-  // The window the server last reported: when it ends, its size and how many requests are left.
+  // The window the server last reported: when it began and ends, its size and how many requests are left.
+  let windowStart = -Infinity;
   let windowEnd = -Infinity;
   let windowLimit = 0;
   let left = 0;
   let started = 0;
 
-  /** `startedAfter` is how many requests have started since the one this response answers. */
-  const observe = (response: Response, startedAfter: number) => {
+  /** `startedAt` is when the answered request started, `startedAfter` how many have started since. */
+  const observe = (response: Response, startedAt: number, startedAfter: number) => {
+    const now = performance.now();
+    // Once a window is over, answers to requests from before its end still carry its numbers.
+    if (now >= windowEnd) windowStart = windowEnd;
+    const current = startedAt >= windowStart;
     if (followServer) {
       const serverRateLimit = getServerRateLimit(response);
       if (serverRateLimit !== null) delayMs = rateLimitDelayMs(serverRateLimit);
@@ -333,15 +338,16 @@ export function createRateLimitedFetch(origFetch?: typeof fetch, rateLimit = 100
     const remaining = Number(response.headers.get("ratelimit-remaining") ?? NaN);
     const windowMs = Number(response.headers.get("ratelimit-reset") ?? NaN) * 1000;
     const resetMs = response.status === 429 ? getServerRetryDelayMs(response) : windowMs;
-    if ((response.status === 429 || remaining <= 0) && resetMs !== null && Number.isFinite(resetMs)) {
-      pausedUntil = Math.max(pausedUntil, performance.now() + resetMs);
+    if (response.status === 429 || (current && remaining <= 0)) {
+      // Without a time of its own the answer means the end of the window that is already known.
+      const until = resetMs !== null && Number.isFinite(resetMs) ? now + resetMs : windowEnd;
+      pausedUntil = Math.max(pausedUntil, until);
     }
-    if (followServer && remaining >= 0 && windowMs > 0 && Number.isFinite(windowMs)) {
-      const now = performance.now();
+    if (followServer && current && remaining >= 0 && windowMs > 0 && Number.isFinite(windowMs)) {
       // Answers arrive out of order: within a window the lower count and the earlier end are the right ones.
       const known = now < windowEnd;
-      // A new window's first count does not include the requests that were on their way behind it.
-      left = known ? Math.min(left, remaining) : remaining - startedAfter;
+      // The server counts a request when it arrives, so its number lacks the ones that started later.
+      left = known ? Math.min(left, remaining - startedAfter) : remaining - startedAfter;
       windowEnd = known ? Math.min(windowEnd, now + windowMs) : now + windowMs;
       windowLimit = Number(response.headers.get("ratelimit-limit") ?? NaN);
       // The next start may be waiting for the longer spacing that was right before.
@@ -373,14 +379,14 @@ export function createRateLimitedFetch(origFetch?: typeof fetch, rateLimit = 100
     const item = queue.shift();
     if (!item) return;
     if (item.onAbort) item.signal?.removeEventListener("abort", item.onAbort);
-    lastTime = performance.now();
+    const startedAt = (lastTime = performance.now());
     left--;
     const order = ++started;
     // A fetch that throws synchronously rejects this item instead of escaping the queue.
     // cast to any to satisfy overloads on fetch implementations
     Promise.resolve()
       .then(() => f(item.args[0] as any, item.args[1]))
-      .then((response) => observe(response, started - order))
+      .then((response) => observe(response, startedAt, started - order))
       .then(item.resolve, item.reject);
     schedule();
   };

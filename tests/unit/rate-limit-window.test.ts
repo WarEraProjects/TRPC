@@ -5,9 +5,9 @@ import { createRateLimitedFetch } from "../../src/trpc-client";
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 /** Rate limit headers. A limit of 100 means 600 ms apart while no window is known. */
-const headers = (remaining: number, resetSeconds: number, limit = 100) => ({
+const headers = (remaining: number, resetSeconds: number, limit = 100, windowSeconds = 60) => ({
   "ratelimit-limit": String(limit),
-  "ratelimit-policy": `${limit};w=60`,
+  "ratelimit-policy": `${limit};w=${windowSeconds}`,
   "ratelimit-remaining": String(remaining),
   "ratelimit-reset": String(resetSeconds),
 });
@@ -24,6 +24,21 @@ function limiter(answer: (call: number) => Record<string, string> | undefined, f
   /** Milliseconds from the start of request `from` to the start of request `to`, counted from 0. */
   const between = (from: number, to: number) => starts[to] - starts[from];
   return { send, between };
+}
+
+type Answer = { after?: number; status?: number; headers?: Record<string, string> };
+
+/** Sends `count` requests; number `call` is answered with `answers[call]`, the later ones with the last answer. */
+async function scripted(count: number, answers: Answer[]) {
+  const starts: number[] = [];
+  const limited = createRateLimitedFetch((async () => {
+    const answer = answers[Math.min(starts.push(performance.now()), answers.length) - 1];
+    if (answer.after) await sleep(answer.after);
+    return new Response("ok", { status: answer.status ?? 200, headers: answer.headers });
+  }) as typeof fetch, 6000, true);
+  await Promise.all(Array.from({ length: count }, () => limited("https://api.example.test/trpc/a")));
+  /** Milliseconds from the first start to the start of request `call`, counted from 1. */
+  return (call: number) => starts[call - 1] - starts[0];
 }
 
 test("with most of the window left, requests start 50 ms apart", async () => {
@@ -95,6 +110,41 @@ test("requests on their way when the first answer arrives count against the wind
   assert.ok(inWindow > 1 && inWindow <= 10, `${inWindow} requests started in a window of 10`);
   controller.abort();
   await settled;
+});
+
+test("an answer's count does not include the requests that started after it", async () => {
+  // Another client takes one of the 3 that are left. The answer to the second request says 1 left,
+  // but the third is already on its way, so the fourth has to wait for the next window.
+  const startOf = await scripted(4, [
+    { headers: headers(3, 1, 10, 1) },
+    { after: 250, headers: headers(1, 1, 10, 1) },
+    {},
+  ]);
+
+  assert.ok(startOf(3) < 700, `third request started after ${startOf(3)} ms`);
+  assert.ok(startOf(4) >= 900, `fourth request started after ${startOf(4)} ms`);
+});
+
+test("an exhausted answer without a reset time holds until the known window ends", async () => {
+  const known = { headers: headers(9, 1, 10, 1) };
+  for (const startOf of await Promise.all([
+    scripted(3, [known, { status: 429 }, {}]),
+    scripted(3, [known, { headers: { "ratelimit-remaining": "0" } }, {}]),
+  ])) {
+    assert.ok(startOf(2) < 500, `second request started after ${startOf(2)} ms`);
+    assert.ok(startOf(3) >= 900, `third request started after ${startOf(3)} ms`);
+  }
+});
+
+test("a late answer from a window that is over does not hold back the next one", async () => {
+  // The first window ends after 200 ms. The second request belongs to it, but is answered at 450 ms.
+  const startOf = await scripted(15, [
+    { headers: headers(39, 0.2, 40, 2) },
+    { after: 400, headers: headers(1, 2, 40, 2) },
+    { headers: headers(39, 2, 40, 2) },
+  ]);
+
+  assert.ok(startOf(15) < 1500, `fifteenth request started after ${startOf(15)} ms`);
 });
 
 test("an older answer does not bring the fast spacing back or move the end of the window", async () => {
