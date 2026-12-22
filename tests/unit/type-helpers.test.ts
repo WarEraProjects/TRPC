@@ -25,6 +25,11 @@ type _customPaginatedInput = Expect<Equal<
   WarEraCustomEndpoints["alliance.getManyPaginated"]["input"] & Partial<PaginationOptions>
 >>;
 type _customNoInput = Expect<Equal<InputFor<"gameStat.getWorldDevelopment">, never>>;
+// A union of keys keeps the pagination options of its paginated ones.
+type _unionInput = Expect<Equal<
+  InputFor<"alliance.getManyPaginated" | "battle.getById">,
+  InputFor<"alliance.getManyPaginated"> | InputFor<"battle.getById">
+>>;
 // @ts-expect-error unknown procedure
 type _unknownInput = InputFor<"alliance.unknown">;
 // @ts-expect-error unknown procedure
@@ -33,6 +38,10 @@ type _unknownResponse = ResponseFor<"alliance.unknown">;
 // `_ce` takes an interface as well as a type alias.
 interface InterfaceMap {
   "custom.fromInterface": { output: string };
+}
+
+interface OptionalMap {
+  "custom.maybe"?: { input?: { id: string }; output: string };
 }
 
 interface NoOutputMap {
@@ -53,6 +62,14 @@ export function typeOnly(
   void fromInterface.custom.fromInterface();
   type _interfaceOutput = Expect<Equal<Awaited<ReturnType<typeof fromInterface.custom.fromInterface>>, string>>;
   void fromInterface._ce<InterfaceMap>().custom.fromInterface();
+  // Without a type argument any path is allowed, untyped.
+  void client._ce()["custom.ping"]({ id: "a" });
+  // An optional entry is typed like a required one.
+  const optional = client._ce<OptionalMap>().custom.maybe;
+  type _optionalOutput = Expect<Equal<Awaited<ReturnType<typeof optional>>, string>>;
+  void optional({ id: "a" });
+  // @ts-expect-error id is a string
+  void optional({ id: 1 });
   // @ts-expect-error an entry needs an output
   client._ce<NoOutputMap>();
   // @ts-expect-error an entry is a definition, not the output itself

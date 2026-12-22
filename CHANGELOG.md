@@ -82,8 +82,8 @@
 - Helper types:
   - `InputFor` and `ResponseFor` accept the packaged custom procedures, as `PageResult` does:
     `ResponseFor<"alliance.getById">`.
-  - `client._ce<T>()` accepts an interface as well as a type alias. Without a type argument it
-    returns the plain client.
+  - `InputFor` keeps the pagination options when it is given several keys at once.
+  - `client._ce<T>()` accepts an interface as well as a type alias.
   - `signal` accepts `undefined`, so `{ signal: maybeSignal }` compiles with
     `exactOptionalPropertyTypes`.
 - Auto-pagination:

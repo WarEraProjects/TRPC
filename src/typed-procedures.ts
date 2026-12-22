@@ -64,9 +64,12 @@ type ExtractItems<T> = T extends { items: infer I }
     : never
   : never;
 
-export type InputFor<K extends ProcedureKey | keyof PackagedCustomEndpointDefinitions> = IsPaginatedResponse<K> extends true
-  ? BaseInputFor<K> & Partial<PaginationOptions>
-  : BaseInputFor<K>;
+// `K extends unknown` handles each key of a union on its own.
+export type InputFor<K extends ProcedureKey | keyof PackagedCustomEndpointDefinitions> = K extends unknown
+  ? IsPaginatedResponse<K> extends true
+    ? BaseInputFor<K> & Partial<PaginationOptions>
+    : BaseInputFor<K>
+  : never;
 
 type ResponseFromOpenApi<K extends ProcedureKey> = operations[K] extends {
   responses: { 200: infer R };
@@ -132,15 +135,15 @@ type BuiltInEndpointDefinitions = {
 };
 
 type NormalizeCustomEndpointMap<TCustom extends CustomEndpointShape<TCustom>> = {
-  [K in keyof TCustom & string]: TCustom[K] extends {
+  [K in keyof TCustom & string]: NonNullable<TCustom[K]> extends {
     output: infer Output;
     input: infer Input;
   }
     ? EndpointDefinition<Input, Output>
-    : TCustom[K] extends { output: infer Output }
-    ? "input" extends keyof TCustom[K]
+    : NonNullable<TCustom[K]> extends { output: infer Output }
+    ? "input" extends keyof NonNullable<TCustom[K]>
       // An optional `input` key, as in `CustomEndpointDefinition`.
-      ? EndpointDefinition<Exclude<TCustom[K]["input"], undefined>, Output>
+      ? EndpointDefinition<Exclude<NonNullable<TCustom[K]>["input"], undefined>, Output>
       : EndpointDefinition<never, Output>
     : never;
 };
@@ -236,11 +239,11 @@ export type APIClientWithCustomEndpoints<TCustom extends CustomEndpointShape<TCu
       DefaultEndpointDefinitions & NormalizeCustomEndpointMap<TCustom>
     >
   > & {
-    _ce: <TAdditional extends CustomEndpointShape<TAdditional>>() => APIClientWithCustomEndpoints<
+    _ce: <TAdditional extends CustomEndpointShape<TAdditional> = CustomEndpointMap>() => APIClientWithCustomEndpoints<
       TCustom & TAdditional
     >;
   };
 
 export type APIClient = DefaultClientTree & {
-  _ce: <TCustom extends CustomEndpointShape<TCustom>>() => APIClientWithCustomEndpoints<TCustom>;
+  _ce: <TCustom extends CustomEndpointShape<TCustom> = CustomEndpointMap>() => APIClientWithCustomEndpoints<TCustom>;
 };
