@@ -322,8 +322,10 @@ export function createRateLimitedFetch(origFetch?: typeof fetch, rateLimit = 100
   let windowEnd = -Infinity;
   let windowLimit = 0;
   let left = 0;
+  let started = 0;
 
-  const observe = (response: Response) => {
+  /** `startedAfter` is how many requests have started since the one this response answers. */
+  const observe = (response: Response, startedAfter: number) => {
     if (followServer) {
       const serverRateLimit = getServerRateLimit(response);
       if (serverRateLimit !== null) delayMs = rateLimitDelayMs(serverRateLimit);
@@ -338,7 +340,8 @@ export function createRateLimitedFetch(origFetch?: typeof fetch, rateLimit = 100
       const now = performance.now();
       // Answers arrive out of order: within a window the lower count and the earlier end are the right ones.
       const known = now < windowEnd;
-      left = known ? Math.min(left, remaining) : remaining;
+      // A new window's first count does not include the requests that were on their way behind it.
+      left = known ? Math.min(left, remaining) : remaining - startedAfter;
       windowEnd = known ? Math.min(windowEnd, now + windowMs) : now + windowMs;
       windowLimit = Number(response.headers.get("ratelimit-limit") ?? NaN);
       // The next start may be waiting for the longer spacing that was right before.
@@ -372,11 +375,12 @@ export function createRateLimitedFetch(origFetch?: typeof fetch, rateLimit = 100
     if (item.onAbort) item.signal?.removeEventListener("abort", item.onAbort);
     lastTime = performance.now();
     left--;
+    const order = ++started;
     // A fetch that throws synchronously rejects this item instead of escaping the queue.
     // cast to any to satisfy overloads on fetch implementations
     Promise.resolve()
       .then(() => f(item.args[0] as any, item.args[1]))
-      .then(observe)
+      .then((response) => observe(response, started - order))
       .then(item.resolve, item.reject);
     schedule();
   };

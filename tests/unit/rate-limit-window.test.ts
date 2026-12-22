@@ -71,6 +71,32 @@ test("after the last request of a window the next one waits for the window to en
   assert.deepEqual(warnings, []);
 });
 
+test("requests on their way when the first answer arrives count against the window", async () => {
+  const starts: number[] = [];
+  const limited = createRateLimitedFetch((async () => {
+    const call = starts.push(performance.now());
+    // The first answer is in after a few more starts, the later ones when the window is nearly over.
+    await sleep(call === 1 ? 55 : 700);
+    return new Response("ok", {
+      headers: {
+        "ratelimit-limit": "10",
+        "ratelimit-policy": "10;w=1",
+        "ratelimit-remaining": String(Math.max(0, 10 - call)),
+        "ratelimit-reset": "1",
+      },
+    });
+  }) as typeof fetch, 6000, true);
+  const controller = new AbortController();
+  const sent = Array.from({ length: 14 }, () => limited("https://api.example.test/trpc/a", { signal: controller.signal }));
+  const settled = Promise.allSettled(sent);
+
+  await sleep(1000);
+  const inWindow = starts.filter((start) => start - starts[0] < 1000).length;
+  assert.ok(inWindow > 1 && inWindow <= 10, `${inWindow} requests started in a window of 10`);
+  controller.abort();
+  await settled;
+});
+
 test("an older answer does not bring the fast spacing back or move the end of the window", async () => {
   // Every answer after the first is older than it: more requests left and more time left.
   const { send, between } = limiter((call) => (call === 1 ? headers(10, 1) : headers(99, 5)));
