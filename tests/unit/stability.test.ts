@@ -128,3 +128,135 @@ test("cursorEnd accepts a date string and rejects an invalid value", async () =>
   });
   await assert.rejects(invalid.next(), RangeError);
 });
+
+
+const jsonHeaders = { "content-type": "application/json" };
+
+test("a connection that drops in the middle of the body is retried", async () => {
+  const server = countingFetch((call) => {
+    if (call > 1) return new Response(JSON.stringify([{ result: { data: "again" } }]), { headers: jsonHeaders });
+    const body = new ReadableStream<Uint8Array>({
+      start(stream) {
+        stream.enqueue(new TextEncoder().encode('[{"res'));
+      },
+      pull(stream) {
+        stream.error(new TypeError("terminated"));
+      },
+    });
+    return new Response(body, { headers: jsonHeaders });
+  });
+  const client = createAPIClient({ url: "https://api.example.test/trpc", rateLimit: 60000, retry: fast, fetch: server.f });
+
+  assert.equal(await client.user.getUserLite({ userId: "a" }), "again");
+  assert.equal(server.calls(), 2);
+});
+
+test("with retries on, a tRPC error still carries the response fetch returned", async () => {
+  const notFound = { message: "User not found", code: -32004, data: { code: "NOT_FOUND", httpStatus: 404 } };
+  // As an array, as a batch is answered, and as a single item.
+  for (const body of [[{ error: notFound }], { error: notFound }]) {
+    const sent: Response[] = [];
+    const client = createAPIClient({
+      url: "https://api.example.test/trpc",
+      rateLimit: 60000,
+      retry: fast,
+      fetch: (async () => {
+        const response = new Response(JSON.stringify(body), { status: 404, headers: jsonHeaders });
+        sent.push(response);
+        return response;
+      }) as typeof fetch,
+    });
+
+    await assert.rejects(client.user.getUserLite({ userId: "a" }), (error: any) => {
+      assert.equal(error.message, "User not found");
+      assert.deepEqual(error.data, notFound.data);
+      assert.equal(error.meta.response, sent[0]);
+      return true;
+    });
+    assert.equal(sent.length, 1);
+  }
+});
+
+test("an abort while the body is read is not retried", async () => {
+  const controller = new AbortController();
+  let calls = 0;
+  const f = (async (_url, init) => {
+    calls++;
+    // Like a real fetch: the body errors when the request is aborted.
+    return new Response(new ReadableStream<Uint8Array>({
+      start(stream) {
+        init?.signal?.addEventListener("abort", () => stream.error(init.signal!.reason));
+      },
+    }));
+  }) as typeof fetch;
+
+  const pending = createRetryFetch(f, fast)(url, { method: "POST", body: "{}", signal: controller.signal });
+  await sleep(10);
+  controller.abort();
+
+  await assert.rejects(pending, { name: "AbortError" });
+  // Longer than the retry delay.
+  await sleep(20);
+  assert.equal(calls, 1);
+});
+
+test("a JSON error that is not a tRPC answer keeps its status, headers and message", async () => {
+  const message = "Rate limit exceeded. anonymous limit is 100 requests per minute.";
+  const items = [
+    { message }, { error: { message } }, { error: { message, code: "LIMITED" } }, { error: { message, code: 429 } },
+    { error: message }, { result: false, message }, message,
+  ];
+  for (const body of [...items, ...items.map((item) => [item])]) {
+    const client = createAPIClient({
+      url: "https://api.example.test/trpc",
+      rateLimit: 60000,
+      retry: false,
+      fetch: (async () =>
+        new Response(JSON.stringify(body), {
+          status: 429,
+          statusText: "Too Many Requests",
+          headers: { ...jsonHeaders, "retry-after": "60" },
+        })) as typeof fetch,
+    });
+
+    await assert.rejects(client.user.getUserLite({ userId: "a" }), (error: any) => {
+      assert.equal(error.data?.httpStatus, 429, `${JSON.stringify(body)}: ${error.message}`);
+      assert.equal(error.data.code, "TOO_MANY_REQUESTS");
+      assert.equal(error.message, `HTTP 429 Too Many Requests for user.getUserLite: ${message}`);
+      assert.equal(error.meta.response.headers.get("retry-after"), "60");
+      return true;
+    });
+  }
+});
+
+test("an answer that is not a tRPC answer stays readable on the error", async () => {
+  // Plain text and an empty array: neither is a tRPC answer, and neither has a message to add.
+  for (const body of ["slow down", "[]"]) {
+    const sent = new Response(body, { status: 429, headers: { "retry-after": "60" } });
+    const client = createAPIClient({
+      url: "https://api.example.test/trpc",
+      rateLimit: 60000,
+      retry: false,
+      fetch: (async () => sent) as typeof fetch,
+    });
+
+    await assert.rejects(client.user.getUserLite({ userId: "a" }), (error: any) => {
+      assert.equal(error.data?.httpStatus, 429, error.message);
+      assert.equal(error.message, "HTTP 429 for user.getUserLite");
+      assert.equal(error.meta.response, sent);
+      assert.equal(error.meta.response.headers.get("retry-after"), "60");
+      return true;
+    });
+  }
+});
+
+test("a Retry-After given as an HTTP date is honoured", async () => {
+  // HTTP dates have whole seconds, so a minute ahead: longer than maxDelayMs, returned without a retry.
+  const inOneMinute = new Date(Date.now() + 60_000).toUTCString();
+  const server = countingFetch(() => new Response("slow down", { status: 429, headers: { "retry-after": inOneMinute } }));
+
+  const response = await createRetryFetch(server.f, fast)(url, { method: "POST", body: "{}" });
+
+  assert.equal(response.status, 429);
+  assert.equal(server.calls(), 1);
+});

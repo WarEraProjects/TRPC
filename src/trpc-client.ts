@@ -96,6 +96,21 @@ export type RetryInfo = {
   error?: unknown;
 };
 
+/** The error a failed call rejects with. */
+export interface APIError extends Error {
+  /** The tRPC code and HTTP status. Missing when no usable answer arrived; `cause` then tells why. */
+  data?: { code: string; httpStatus: number; path?: string };
+  /** The HTTP response, when one arrived. */
+  meta?: { response?: Response };
+  /** A `TimeoutError`, the reason given to `abort()` (an `AbortError` by default) or the network error. */
+  cause?: unknown;
+}
+
+/** Whether a value is an error from a call of this client. */
+export function isAPIError(error: unknown): error is APIError {
+  return error instanceof TRPCClientError;
+}
+
 type UntypedClient = {
   query: (path: string, input: unknown, opts?: { signal?: AbortSignal }) => Promise<unknown>;
 };
@@ -105,6 +120,8 @@ const MAX_MAX_BATCH_SIZE = 50;
 const DEFAULT_RETRYABLE_STATUS_CODES = [408, 425, 429, 500, 502, 503, 504];
 // Statuses whose wait the server may announce, see getServerRetryDelayMs.
 const RATE_LIMIT_STATUS_CODES = new Set([429, 503]);
+// The runtime reads these to await, serialize or print a value, so they never name a procedure.
+const RESERVED_PROPERTIES = new Set(["then", "toJSON", "toString", "valueOf"]);
 
 // The `rt` header value as sent since 0.3. It keeps the list it was built from, so
 // changing the retry defaults does not change the header.
@@ -303,12 +320,13 @@ export function createRateLimitedFetch(origFetch?: typeof fetch, rateLimit = 100
       ? getServerRetryDelayMs(response)
       : Number(response.headers.get("ratelimit-reset") ?? NaN) * 1000;
     if ((response.status === 429 || remaining <= 0) && resetMs !== null && Number.isFinite(resetMs)) {
-      pausedUntil = Math.max(pausedUntil, Date.now() + resetMs);
+      pausedUntil = Math.max(pausedUntil, performance.now() + resetMs);
     }
     return response;
   };
 
-  const nextWait = () => Math.max(0, delayMs - (Date.now() - lastTime), pausedUntil - Date.now());
+  // A monotonic clock: with Date.now(), a system clock set back by an hour stops the queue for an hour.
+  const nextWait = () => Math.max(0, delayMs - (performance.now() - lastTime), pausedUntil - performance.now());
 
   const dispatch = () => {
     timer = undefined;
@@ -317,7 +335,7 @@ export function createRateLimitedFetch(origFetch?: typeof fetch, rateLimit = 100
     const item = queue.shift();
     if (!item) return;
     if (item.onAbort) item.signal?.removeEventListener("abort", item.onAbort);
-    lastTime = Date.now();
+    lastTime = performance.now();
     // A fetch that throws synchronously rejects this item instead of escaping the queue.
     // cast to any to satisfy overloads on fetch implementations
     Promise.resolve()
@@ -549,6 +567,18 @@ export function createRetryFetch(origFetch: typeof fetch, retry?: TrpcLikeClient
       let response: Response;
       try {
         response = await origFetch(input as any, init as any);
+        // A connection can also drop after the headers. A copy of the body is read here, so
+        // that failure is retried too, and the response goes on untouched. Only web streams:
+        // a copy of a node-fetch body hangs on a large response when nobody reads the other one.
+        if (
+          canRetry &&
+          attempt < options.maxRetries &&
+          !options.retryableStatusCodes.has(response.status) &&
+          typeof ReadableStream !== "undefined" &&
+          response.body instanceof ReadableStream
+        ) {
+          await response.clone().arrayBuffer();
+        }
       } catch (error) {
         if (!canRetry || attempt >= options.maxRetries || isAbortError(error, signal)) {
           throw error;
@@ -641,15 +671,33 @@ function createBatchLoggingFetch(
   }) as unknown as typeof fetch;
 }
 
-// Statuses whose response has no body by definition.
-const NULL_BODY_STATUS_CODES = new Set([101, 103, 204, 205, 304]);
+/** What a tRPC server answers with: a result object, or an error with a numeric code, a message and data. */
+function isTrpcItem(item: unknown) {
+  if (!item || typeof item !== "object") return false;
+  const { result, error } = item as {
+    result?: unknown;
+    error?: { code?: unknown; message?: unknown; data?: unknown } | null;
+  };
+  if (!error) return Boolean(result) && typeof result === "object";
+  return typeof error.code === "number" && typeof error.message === "string" && Boolean(error.data);
+}
 
-/** A tRPC error item for a batch whose response was not JSON. */
-function createBatchErrorItem(response: Response, paths: string[]) {
+/** The message of a JSON error body that is not a tRPC answer, such as `{"error":"..."}`. */
+function getServerMessage(body: unknown): string | undefined {
+  const item: unknown = Array.isArray(body) ? body[0] : body;
+  if (typeof item === "string") return item;
+  const { message, error } = (item ?? {}) as { message?: unknown; error?: unknown };
+  const text = typeof error === "string" ? error : (error as { message?: unknown } | null | undefined)?.message ?? message;
+  return typeof text === "string" ? text : undefined;
+}
+
+/** A tRPC error item for a batch whose response was not a tRPC answer. */
+function createBatchErrorItem(response: Response, paths: string[], serverMessage?: string) {
   const tooManyRequests = response.status === 429;
   return {
     error: {
-      message: `HTTP ${response.status} ${response.statusText}`.trim() + ` for ${paths.join(",")}`,
+      message: `HTTP ${response.status} ${response.statusText}`.trim() + ` for ${paths.join(",")}` +
+        (serverMessage ? `: ${serverMessage}` : ""),
       code: tooManyRequests ? -32029 : -32603,
       data: {
         code: tooManyRequests ? "TOO_MANY_REQUESTS" : "INTERNAL_SERVER_ERROR",
@@ -660,9 +708,9 @@ function createBatchErrorItem(response: Response, paths: string[]) {
 }
 
 /**
- * Turn a response that is not JSON, such as a proxy's HTML error page, into tRPC error
- * items, so the calls fail with the HTTP status instead of a JSON parse error. Each
- * `maxItems` batch is its own request, so only that batch's calls fail.
+ * Reject a response that is not a tRPC answer, such as a proxy's HTML error page or a rate
+ * limiter's own JSON, so its calls fail with the HTTP status instead of a parse or transform
+ * error. Each `maxItems` batch is its own request, so only that batch's calls fail.
  */
 function createJsonErrorFetch(origFetch: typeof fetch): typeof fetch {
   return (async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -671,27 +719,23 @@ function createJsonErrorFetch(origFetch: typeof fetch): typeof fetch {
     // whatever its content type says: a gateway can label an HTML page as JSON.
     if (response.ok && response.headers.get("content-type")?.includes("json")) return response;
 
-    // A copy is read, so a response that is JSON after all goes on as the server sent it,
-    // with its `url` and the other fields a rebuilt response would lose.
+    // A copy is read, so a tRPC answer goes on unread, as the server sent it.
     const text = await response.clone().text();
+    let answer: unknown;
     try {
-      JSON.parse(text);
-      return response;
+      answer = JSON.parse(text);
     } catch {
-      await response.body?.cancel().catch(() => undefined);
-      // The base is only used for a relative `url` option, which a browser resolves itself.
-      const url = new URL(getFetchUrl(input), "http://localhost");
-      const paths = (url.pathname.split("/").pop() ?? "").split(",").filter(Boolean);
-      const item = createBatchErrorItem(response, paths);
-      // A 204, 205 or 304 cannot carry a body, so its error cannot travel in a response.
-      if (NULL_BODY_STATUS_CODES.has(response.status)) throw TRPCClientError.from(item, { meta: { response } });
-      const body = url.searchParams.get("batch") === "1" ? paths.map(() => item) : item;
-      return new Response(JSON.stringify(body), {
-        status: response.status,
-        statusText: response.statusText,
-        headers: { "content-type": "application/json" },
-      });
+      // Not JSON: there is no answer and no message to read.
     }
+    const items = Array.isArray(answer) ? answer : [answer];
+    if (items.length > 0 && items.every(isTrpcItem)) return response;
+
+    await response.body?.cancel().catch(() => undefined);
+    // The base is only used for a relative `url` option, which a browser resolves itself.
+    const url = new URL(getFetchUrl(input), "http://localhost");
+    const paths = (url.pathname.split("/").pop() ?? "").split(",").filter(Boolean);
+    // Thrown rather than built into a new response, so `error.meta.response` is the server's own.
+    throw TRPCClientError.from(createBatchErrorItem(response, paths, getServerMessage(answer)), { meta: { response } });
   }) as unknown as typeof fetch;
 }
 
@@ -789,9 +833,8 @@ export function createAPIClient(options?: TrpcLikeClientOptions): APIClient {
 
   const makeProxy = (parts: string[]): any =>
     new Proxy(() => {}, {
-      get(_t, prop) {
-        // `then` makes the client look like a promise to `await` and `Promise.resolve`.
-        if (typeof prop !== "string" || prop === "then") return undefined;
+      get(target, prop) {
+        if (typeof prop !== "string" || RESERVED_PROPERTIES.has(prop)) return Reflect.get(target, prop);
         if (prop === "_ce" && parts.length === 0) {
           // Runtime noop: custom endpoint typing is compile-time only.
           return () => makeProxy([]);

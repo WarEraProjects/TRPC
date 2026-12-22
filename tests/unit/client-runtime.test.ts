@@ -82,3 +82,76 @@ test("a fetch that throws synchronously rejects its request and the queue keeps 
   assert.ok(response, "the request after the throw never settled");
   assert.equal(await response.text(), "ok");
 });
+
+test("serializing or stringifying the client sends no request", async () => {
+  let requests = 0;
+  const client = createAPIClient({
+    url: "https://api.example.test/trpc",
+    retry: false,
+    rateLimit: 60000,
+    maxBatchSize: 1,
+    fetch: (async () => {
+      requests++;
+      return new Response(JSON.stringify([{ result: { data: 1 } }]));
+    }) as typeof fetch,
+  });
+
+  JSON.stringify({ client, namespace: client.country });
+  for (const value of [client, client.country]) {
+    assert.match(String(value), /function/);
+  }
+  await sleep(30);
+  assert.equal(requests, 0);
+});
+
+test("a system clock that is set back does not freeze the queue", async () => {
+  // 1200 requests per minute: one start every 50 ms.
+  const limited = createRateLimitedFetch((async () => new Response("ok")) as typeof fetch, 1200);
+  // The signal only lets a failing run empty the queue again.
+  const controller = new AbortController();
+  const request = () => limited("https://api.example.test/trpc/a", { signal: controller.signal });
+  const realNow = Date.now;
+  let skew = 0;
+  Date.now = () => realNow() + skew;
+  try {
+    const all = Promise.all([request(), request(), request()]).then(() => true, () => false);
+    await sleep(20);
+    skew = -3_600_000;
+    assert.equal(await Promise.race([all, sleep(500).then(() => false)]), true, "the queue stopped");
+  } finally {
+    Date.now = realNow;
+    controller.abort();
+  }
+});
+
+test("a 429 with ratelimit-reset holds the next request back", async () => {
+  const starts: number[] = [];
+  const limited = createRateLimitedFetch((async () => {
+    starts.push(Date.now());
+    // No ratelimit-remaining, so the status alone has to hold the queue.
+    return starts.length === 1
+      ? new Response("slow down", { status: 429, headers: { "ratelimit-reset": "0.2" } })
+      : new Response("ok");
+  }) as typeof fetch, 60000);
+
+  await limited("https://api.example.test/trpc/a");
+  await limited("https://api.example.test/trpc/b");
+
+  assert.ok(starts[1] - starts[0] >= 190, `second request started after ${starts[1] - starts[0]} ms`);
+});
+
+test("a 429 that arrives while the next start is scheduled still moves that start", async () => {
+  const starts: number[] = [];
+  // 600 requests per minute: the second start is set 100 ms ahead before the first answer is in.
+  const limited = createRateLimitedFetch((async () => {
+    const call = starts.push(Date.now());
+    await sleep(10);
+    return call === 1
+      ? new Response("slow down", { status: 429, headers: { "ratelimit-reset": "0.3" } })
+      : new Response("ok");
+  }) as typeof fetch, 600);
+
+  await Promise.all([limited("https://api.example.test/trpc/a"), limited("https://api.example.test/trpc/b")]);
+
+  assert.ok(starts[1] - starts[0] >= 290, `second request started after ${starts[1] - starts[0]} ms`);
+});

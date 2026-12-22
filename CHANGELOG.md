@@ -29,6 +29,8 @@
   it). `ranking.getRankingAround` returns one entry with its neighbours. New types:
   `RankingType`, which names every ranking, `RankingDetails`, `RankingGetRankingPageResponse`
   and `RankingGetRankingAroundResponse`.
+- `isAPIError` and the `APIError` type recognise the errors calls reject with, without
+  installing `@trpc/client`. The README has a section on errors.
 - The OpenAPI types follow the live spec: `battle.getBattles` takes `allianceId`, and
   `rankingType` accepts `userMercenaryEarnings`, `muMercenaryEarnings` and `userWelcomeGifts`.
 - The doc comments of the documented inputs state the numeric bounds and the maximum length
@@ -74,6 +76,14 @@
   `ranking.getRankingAround`.
 
 ### Fixed
+- An error answer in JSON that is not a tRPC answer, such as a rate limiter's or a gateway's,
+  keeps its HTTP status in `error.data` and the server's message in `error.message`. It used to
+  fail as "Unable to transform response from server" without either. The headers of such an
+  answer, for example `ratelimit-reset`, stay readable on `error.meta.response`.
+- A connection that drops in the middle of a response is retried, like one that drops before it.
+- `JSON.stringify` and `String()` on the client, for example in a logger, no longer send
+  requests, whose unhandled rejection could end a Node process, and `String()` no longer throws.
+- A system clock that is set back no longer stops the request queue.
 - The package ships `docs/`, so the README's links to the auto-pagination guide also work in
   the installed package.
 - `npm run openapi` works again. The live spec has `$ref`s relative to a request body's own
