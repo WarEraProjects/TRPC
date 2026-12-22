@@ -298,6 +298,32 @@ test("a request that arrives out of order does not stop the queue for the rest o
   assert.ok(startOf(6) < 3000, `sixth request started after ${startOf(6)} ms`);
 });
 
+test("answers that come in at the same moment are all counted before the next request starts", async () => {
+  const answers: ((response: Response) => void)[] = [];
+  const limited = createRateLimitedFetch(
+    (() => new Promise<Response>((resolve) => answers.push(resolve))) as typeof fetch, 6000, true
+  );
+  const controller = new AbortController();
+  const send = () => limited("https://api.example.test/trpc/a", { signal: controller.signal });
+  const answer = (call: number, remaining: number) =>
+    answers[call - 1](new Response("ok", { headers: headers(remaining, 2, 10, 1) }));
+
+  const first = send();
+  await sleep(10);
+  answer(1, 2);
+  await first;
+  const sent = [send(), send(), send()];
+  // The second and third start 200 ms apart and take what is left. The fourth waits for the next window.
+  await sleep(750);
+  assert.equal(answers.length, 3);
+  answer(2, 1);
+  answer(3, 0);
+  await sleep(50);
+  assert.equal(answers.length, 3, "a fourth request started with nothing left");
+  controller.abort();
+  await Promise.allSettled(sent);
+});
+
 test("an explicit rate limit keeps its spacing whatever the window headers say", async () => {
   const { send, between } = limiter(() => headers(99, 60), false);
   await send(2);

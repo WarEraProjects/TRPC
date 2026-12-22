@@ -404,8 +404,17 @@ export function createRateLimitedFetch(origFetch?: typeof fetch, rateLimit = 100
     // cast to any to satisfy overloads on fetch implementations
     Promise.resolve()
       .then(() => f(item.args[0] as any, item.args[1]))
-      .finally(() => settled++)
-      .then((response) => observe(response, startedAt, started - order))
+      .then(
+        (response) => {
+          // Counted together with its answer: of two that come in at once, the first must not pass for the last.
+          settled++;
+          return observe(response, startedAt, started - order);
+        },
+        (error) => {
+          settled++;
+          throw error;
+        }
+      )
       .then(item.resolve, item.reject);
     schedule();
   };
