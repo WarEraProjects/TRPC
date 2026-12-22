@@ -80,7 +80,7 @@ main().catch((err) => {
 
 ### Package-managed clients
 This is optional: `createAPIClient` works on its own, as above. It saves an app with several modules
-from passing a client around, and all of them share one rate limit queue.
+from passing a client around, and whatever uses the same client shares its rate limit queue.
 
 Use `initAPIClient` to register a client once and import the shared `client` proxy. The first
 registration for a key wins; pass `false` as the third argument for a named client that should

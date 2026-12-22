@@ -102,8 +102,16 @@ test("long client keys are hashed for storage and still resolve by their origina
 });
 
 test("a default registered after the first call takes over", async () => {
-  // The tests above called procedures before any default was registered.
+  const oldFetch = globalThis.fetch;
+  globalThis.fetch = (async () => response(0.09)) as typeof fetch;
+  try {
+    assert.equal(await client.gameStat.getPpMoneyValue(), 0.09);
+  } finally {
+    globalThis.fetch = oldFetch;
+  }
+  // As a module holds them that loads before the key is known.
   const takenBefore = client.gameStat;
+  const extendedBefore = client._ce<{ "custom.ping": { output: string } }>();
   let sentApiKey: string | null = null;
   const apiClient = initAPIClient({
     apiKey: "late-key",
@@ -118,6 +126,7 @@ test("a default registered after the first call takes over", async () => {
   assert.strictEqual(client.default, apiClient);
   assert.equal(await client.gameStat.getPpMoneyValue(), "late");
   assert.equal(await takenBefore.getPpMoneyValue(), "late");
+  assert.equal(await extendedBefore.custom.ping(), "late");
   assert.equal(sentApiKey, "late-key");
 });
 

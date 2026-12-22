@@ -69,6 +69,8 @@ function createLazyDefaultClient(parts: string[] = []): any {
   return new Proxy(() => {}, {
     get(target, prop) {
       if (typeof prop !== "string" || RUNTIME_PROPERTIES.has(prop)) return Reflect.get(target, prop);
+      // `_ce` only adds types. A module calls it when it loads, too early to settle on a client.
+      if (prop === "_ce" && parts.length === 0) return () => lazyDefaultClient;
       return createLazyDefaultClient([...parts, prop]);
     },
     apply(_target, thisArg, args) {
