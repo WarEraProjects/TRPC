@@ -22,6 +22,26 @@ test("the client is not a thenable, so awaiting it resolves to the client", asyn
   assert.equal(requests, 0);
 });
 
+test("the apiKey option replaces a custom header regardless of case", async () => {
+  let requestHeaders: Headers | undefined;
+  const client = createAPIClient({
+    url: "https://api.example.test/trpc",
+    apiKey: "from-option",
+    headers: { "X-API-Key": "from-headers" },
+    retry: false,
+    rateLimit: 60000,
+    fetch: (async (_url, init) => {
+      requestHeaders = new Headers(init?.headers);
+      return new Response(JSON.stringify([{ result: { data: 0.09 } }]), {
+        headers: { "content-type": "application/json" },
+      });
+    }) as typeof fetch,
+  });
+
+  assert.equal(await client.gameStat.getPpMoneyValue(), 0.09);
+  assert.equal(requestHeaders?.get("x-api-key"), "from-option");
+});
+
 test("the rate limiter spaces request starts without waiting for responses", async () => {
   let inFlight = 0;
   let maxInFlight = 0;
