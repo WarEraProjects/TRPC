@@ -296,7 +296,8 @@ const FAST_SPACING_MS = 50;
  * While more than half of them are left, requests start at most 50 ms apart. After that the
  * rest is spread evenly until the window ends, but at most twice the usual spacing apart:
  * when another client has used up most of the window, a single call must not wait for its
- * share. With nothing left the queue waits.
+ * share. From the moment the window may have ended, the usual spacing applies until an answer
+ * reports the next one. With nothing left the queue waits.
  *
  * A request whose signal aborts while it waits leaves the queue at once.
  *
@@ -318,9 +319,11 @@ export function createRateLimitedFetch(origFetch?: typeof fetch, rateLimit = 100
   let timer: ReturnType<typeof setTimeout> | undefined;
   let lastTime = -Infinity;
   let pausedUntil = 0;
-  // The window the server last reported: when it began and ends, its size and how many requests are left.
+  // The window the server last reported: when it began, when it ends at the latest and at the
+  // earliest, its size and how many requests are left.
   let windowStart = -Infinity;
   let windowEnd = -Infinity;
+  let sureUntil = -Infinity;
   let windowLimit = 0;
   let left = 0;
   let started = 0;
@@ -345,13 +348,16 @@ export function createRateLimitedFetch(origFetch?: typeof fetch, rateLimit = 100
       // The server counts a request when it arrives, so its number lacks the ones that started later.
       left = known ? Math.min(left, remaining - startedAfter) : remaining - startedAfter;
       windowEnd = known ? Math.min(windowEnd, now + windowMs) : now + windowMs;
+      // The reset counts from when the request arrived, and is rounded up to a whole second.
+      const earliestEnd = startedAt + windowMs - 1000;
+      sureUntil = Math.min(windowEnd, known ? Math.max(sureUntil, earliestEnd) : earliestEnd);
       windowLimit = Number(response.headers.get("ratelimit-limit") ?? NaN);
     }
     if (response.status === 429 || remaining <= 0) {
-      // The wait the server asks for, or else the end of the window. Without either there is nothing to wait for.
+      // The wait the server asks for, or else until the window ends. Without either there is nothing to wait for.
       const retryAfterMs = response.headers.has("retry-after") ? getServerRetryDelayMs(response) : null;
-      const until = retryAfterMs !== null ? now + retryAfterMs : now < windowEnd ? windowEnd : now + windowMs;
-      if (until > pausedUntil) pausedUntil = until;
+      if (retryAfterMs === null && now < windowEnd) left = Math.min(left, 0);
+      else if (now + (retryAfterMs ?? windowMs) > pausedUntil) pausedUntil = now + (retryAfterMs ?? windowMs);
     }
     if (reported) {
       // The next start may be waiting for the longer spacing that was right before.
@@ -365,13 +371,14 @@ export function createRateLimitedFetch(origFetch?: typeof fetch, rateLimit = 100
   // A monotonic clock: with Date.now(), a system clock set back by an hour stops the queue for an hour.
   const nextWait = () => {
     const now = performance.now();
+    // Nothing left. Dividing by it below would give an infinite wait, which Node cuts to 1 ms.
+    if (now < windowEnd && left <= 0) return Math.max(windowEnd, pausedUntil) - now;
     let gap = delayMs;
-    if (now < windowEnd) {
-      // Nothing left. Dividing by it below would give an infinite wait, which Node cuts to 1 ms.
-      if (left <= 0) return Math.max(windowEnd, pausedUntil) - now;
+    // Past `sureUntil` a request may already count for the next window, so the usual spacing applies.
+    if (now < sureUntil) {
       gap = left > windowLimit / 2
         ? Math.min(delayMs, FAST_SPACING_MS)
-        : Math.min(2 * delayMs, (windowEnd - now) / left);
+        : Math.min(2 * delayMs, (sureUntil - now) / left);
     }
     return Math.max(0, gap - (now - lastTime), pausedUntil - now);
   };

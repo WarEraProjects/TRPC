@@ -41,6 +41,82 @@ async function scripted(count: number, answers: Answer[]) {
   return (call: number) => starts[call - 1] - starts[0];
 }
 
+/**
+ * One client and a server with a fixed window of a minute, on a fake clock, so minutes pass at once.
+ * `arrivals` are the moments requests are made and how many; every answer takes `answerMs`.
+ */
+async function simulate(limit: number, answerMs: number, arrivals: [at: number, count: number][]) {
+  type Timer = { at: number; run: () => void };
+  const real = { now: performance.now, setTimeout: globalThis.setTimeout, clearTimeout: globalThis.clearTimeout };
+  const timers = new Set<Timer>();
+  let now = 0;
+  const later = (run: () => void, ms = 0) => {
+    // As in Node: whole milliseconds, at least one.
+    const timer = { at: now + Math.max(1, Math.trunc(ms)), run };
+    timers.add(timer);
+    return timer;
+  };
+  const pass = (ms: number) => new Promise<void>((resolve) => later(resolve, ms));
+  performance.now = () => now;
+  globalThis.setTimeout = later as unknown as typeof setTimeout;
+  globalThis.clearTimeout = ((timer: Timer) => timers.delete(timer)) as unknown as typeof clearTimeout;
+  try {
+    let windowStart = -Infinity;
+    let used = 0;
+    let refused = 0;
+    let answered = 0;
+    const limited = createRateLimitedFetch((async () => {
+      await pass(answerMs / 10);
+      if (now >= windowStart + 60_000) [windowStart, used] = [now, 0];
+      used++;
+      if (used > limit) refused++;
+      const answer = new Response("ok", {
+        status: used > limit ? 429 : 200,
+        headers: headers(Math.max(0, limit - used), Math.ceil((windowStart + 60_000 - now) / 1000), limit),
+      });
+      await pass((9 * answerMs) / 10);
+      return answer;
+    }) as typeof fetch, limit, true);
+    for (const [at, count] of arrivals) {
+      later(() => {
+        for (let i = 0; i < count; i++) void limited("https://api.example.test/trpc/a").then(() => answered++);
+      }, at);
+    }
+    while (timers.size > 0) {
+      const next = [...timers].reduce((first, timer) => (timer.at < first.at ? timer : first));
+      timers.delete(next);
+      now = next.at;
+      next.run();
+      // The promises that depend on this timer settle before the next one fires.
+      for (let i = 0; i < 20; i++) await Promise.resolve();
+    }
+    return { answered, refused, seconds: now / 1000 };
+  } finally {
+    performance.now = real.now;
+    globalThis.setTimeout = real.setTimeout;
+    globalThis.clearTimeout = real.clearTimeout;
+  }
+}
+
+test("one client never exceeds the window and loses no request, however slow the answers are", async () => {
+  const patterns: [at: number, count: number][][] = [
+    [[1, 300]],
+    // Bursts around the end of the window that the first request opens.
+    [[1, 1], [60_100, 250]],
+    [[1, 40], [59_000, 250]],
+  ];
+  for (const answerMs of [20, 1500, 5000, 15_000]) {
+    for (const arrivals of patterns) {
+      const { answered, refused } = await simulate(100, answerMs, arrivals);
+      const name = `answers after ${answerMs} ms, requests at ${JSON.stringify(arrivals)}`;
+      assert.equal(answered, arrivals.reduce((sum, [, count]) => sum + count, 0), name);
+      assert.equal(refused, 0, name);
+    }
+  }
+  // Two seconds instead of 24 with even spacing.
+  assert.ok((await simulate(100, 20, [[1, 40]])).seconds < 3);
+});
+
 test("with most of the window left, requests start 50 ms apart", async () => {
   const { send, between } = limiter(() => headers(99, 60));
   // The second start is set 600 ms ahead before the first answer is in, and has to move up.
@@ -53,10 +129,10 @@ test("with most of the window left, requests start 50 ms apart", async () => {
 });
 
 test("with half of the window or less left, what is left is spread over the rest of it", async () => {
-  const { send, between } = limiter(() => headers(10, 1));
+  const { send, between } = limiter(() => headers(10, 2));
   await send(7);
 
-  // 10 left for 1 s: 100 ms apart. A count that did not drop with each start would squeeze these together.
+  // 10 left and 1 s until the window may end, the reset being rounded up: 100 ms apart. A count that did not drop with each start would squeeze these together.
   assert.ok(between(0, 6) >= 540 && between(0, 6) < 900, `seven requests started over ${between(0, 6)} ms`);
 });
 
@@ -116,8 +192,8 @@ test("an answer's count does not include the requests that started after it", as
   // Another client takes one of the 3 that are left. The answer to the second request says 1 left,
   // but the third is already on its way, so the fourth has to wait for the next window.
   const startOf = await scripted(4, [
-    { headers: headers(3, 1, 10, 1) },
-    { after: 250, headers: headers(1, 1, 10, 1) },
+    { headers: headers(3, 2, 10, 1) },
+    { after: 250, headers: headers(1, 2, 10, 1) },
     {},
   ]);
 
@@ -161,9 +237,21 @@ test("late answers do not hold requests longer than the window they belong to", 
   assert.ok(startOf(12) < 1750, `twelfth request started after ${startOf(12)} ms`);
 });
 
+test("the wait for the next window follows an answer that ends it earlier", async () => {
+  // Nothing is left. The first answer that says so puts the end of the window at 2 s, the next one at 1.2 s.
+  const startOf = await scripted(4, [
+    { headers: headers(2, 2, 10, 1) },
+    { after: 300, headers: headers(0, 1.9, 10, 1) },
+    { after: 200, status: 429, headers: headers(0, 0.6, 10, 1) },
+    {},
+  ]);
+
+  assert.ok(startOf(4) >= 1000 && startOf(4) < 1700, `fourth request started after ${startOf(4)} ms`);
+});
+
 test("an older answer does not bring the fast spacing back or move the end of the window", async () => {
   // Every answer after the first is older than it: more requests left and more time left.
-  const { send, between } = limiter((call) => (call === 1 ? headers(10, 1) : headers(99, 5)));
+  const { send, between } = limiter((call) => (call === 1 ? headers(10, 2) : headers(99, 5)));
   await send(5);
 
   assert.ok(between(0, 4) >= 360 && between(0, 4) < 900, `five requests started over ${between(0, 4)} ms`);
