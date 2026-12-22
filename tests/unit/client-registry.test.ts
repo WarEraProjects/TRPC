@@ -70,7 +70,7 @@ test("the default package client lazily reads WARERA_API_KEY", async () => {
   }
 });
 
-test("named clients are typed, reusable, and do not replace the default unless requested", async () => {
+test("named clients are typed, reusable, and do not replace the default on their own", async () => {
   let sentApiKey: string | null = null;
   const apiClient = initAPIClient({
     apiKey: "named-key",
@@ -80,7 +80,7 @@ test("named clients are typed, reusable, and do not replace the default unless r
       sentApiKey = new Headers(init?.headers).get("x-api-key");
       return response("named");
     }) as typeof fetch,
-  }, "main", false);
+  }, "main");
 
   assert.strictEqual(initAPIClient({ apiKey: "ignored" }, "main", false), apiClient);
   assert.strictEqual(client.main, apiClient);

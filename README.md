@@ -83,8 +83,8 @@ This is optional: `createAPIClient` works on its own, as above. It saves an app 
 from passing a client around, and whatever uses the same client shares its rate limit queue.
 
 Use `initAPIClient` to register a client once and import the shared `client` proxy. The first
-registration for a key wins; pass `false` as the third argument for a named client that should
-not replace the default. Without a registered default, the proxy waits until a default procedure
+registration for a key wins. A client registered under a name is reached as `client.<name>`, and
+the default stays as it is. Without a registered default, the proxy waits until a default procedure
 is called, then lazily reads `process.env.WARERA_API_KEY` in Node.js when available. With the key
 there, no `initAPIClient` is needed. A default registered later takes over from then on.
 
@@ -92,10 +92,10 @@ there, no `initAPIClient` is needed. A default registered later takes over from 
 import { client, initAPIClient } from "@wareraprojects/api";
 
 initAPIClient({ apiKey: process.env.WARERA_API_KEY });
-initAPIClient({ apiKey: process.env.WARERA_API_KEY }, "main", false);
+initAPIClient({ apiKey: process.env.SECOND_API_KEY }, "second");
 
-const country = await client.country.getAllCountries();
-const user = await client.main.user.getUserLite({ userId: "user-id" });
+const country = await client.country.getAllCountries(); // with the first key
+const user = await client.second.user.getUserLite({ userId: "user-id" }); // with the second key
 ```
 
 Calling `initAPIClient(options, key, true)` makes that named client the default. `client.default`
