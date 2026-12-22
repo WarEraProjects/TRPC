@@ -37,13 +37,14 @@ function defaultOptions(): TrpcLikeClientOptions {
 /**
  * Register and return a reusable client. The first options for a key win. Without options it reads
  * `WARERA_API_KEY`, as the default client does when none is registered.
+ * A client with a key of its own is reached as `client.<key>`, and is the default only with `isDefault`.
  * A key that is also an API group, such as `"user"`, is a type error: `client.user` would be that
  * client and no longer the default client's group.
  */
 export function initAPIClient<Key extends string>(
   options?: TrpcLikeClientOptions,
   key?: Key extends keyof APIClient | RuntimeProperty ? never : Key,
-  isDefault = true
+  isDefault = key === undefined || key === DEFAULT_CLIENT_KEY
 ): APIClient {
   const { id, name } = keyParts(key ?? DEFAULT_CLIENT_KEY);
   const existingName = clientNames.get(name);
