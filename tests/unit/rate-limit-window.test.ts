@@ -43,9 +43,14 @@ async function scripted(count: number, answers: Answer[]) {
 
 /**
  * One client and a server with a fixed window of a minute, on a fake clock, so minutes pass at once.
- * `arrivals` are the moments requests are made and how many; every answer takes `answerMs`.
+ * `arrivals` are the moments requests are made and how many. `delays` gives the milliseconds until
+ * request number `call` reaches the server, which counts it then, and from there to its answer.
  */
-async function simulate(limit: number, answerMs: number, arrivals: [at: number, count: number][]) {
+async function simulate(
+  limit: number,
+  delays: (call: number) => [there: number, back: number],
+  arrivals: [at: number, count: number][]
+) {
   type Timer = { at: number; run: () => void };
   const real = { now: performance.now, setTimeout: globalThis.setTimeout, clearTimeout: globalThis.clearTimeout };
   const timers = new Set<Timer>();
@@ -65,8 +70,10 @@ async function simulate(limit: number, answerMs: number, arrivals: [at: number, 
     let used = 0;
     let refused = 0;
     let answered = 0;
+    let calls = 0;
     const limited = createRateLimitedFetch((async () => {
-      await pass(answerMs / 10);
+      const [there, back] = delays(++calls);
+      await pass(there);
       if (now >= windowStart + 60_000) [windowStart, used] = [now, 0];
       used++;
       if (used > limit) refused++;
@@ -74,7 +81,7 @@ async function simulate(limit: number, answerMs: number, arrivals: [at: number, 
         status: used > limit ? 429 : 200,
         headers: headers(Math.max(0, limit - used), Math.ceil((windowStart + 60_000 - now) / 1000), limit),
       });
-      await pass((9 * answerMs) / 10);
+      await pass(back);
       return answer;
     }) as typeof fetch, limit, true);
     for (const [at, count] of arrivals) {
@@ -105,16 +112,32 @@ test("one client never exceeds the window and loses no request, however slow the
     [[1, 1], [60_100, 250]],
     [[1, 40], [59_000, 250]],
   ];
-  for (const answerMs of [20, 1500, 5000, 15_000]) {
+  let seed = 1;
+  const between = (low: number, high: number) => {
+    seed = (seed * 16807) % 2147483647;
+    return low + (seed / 2147483647) * (high - low);
+  };
+  const answers: [name: string, delays: () => [number, number]][] = [
+    ...[20, 1500, 5000, 15_000].map((ms): [string, () => [number, number]] => [`${ms} ms`, () => [ms / 10, (9 * ms) / 10]]),
+    ...[300, 2000, 8000].map((ms): [string, () => [number, number]] => [`up to ${ms} ms`, () => [between(20, 100), between(30, ms)]]),
+  ];
+  for (const [time, delays] of answers) {
     for (const arrivals of patterns) {
-      const { answered, refused } = await simulate(100, answerMs, arrivals);
-      const name = `answers after ${answerMs} ms, requests at ${JSON.stringify(arrivals)}`;
+      const { answered, refused } = await simulate(100, delays, arrivals);
+      const name = `answers after ${time}, requests at ${JSON.stringify(arrivals)}`;
       assert.equal(answered, arrivals.reduce((sum, [, count]) => sum + count, 0), name);
       assert.equal(refused, 0, name);
     }
   }
   // Two seconds instead of 24 with even spacing.
-  assert.ok((await simulate(100, 20, [[1, 40]])).seconds < 3);
+  assert.ok((await simulate(100, () => [10, 10], [[1, 40]])).seconds < 3);
+  // A quick answer from the next window, while the slow first one still puts the end of this one too late.
+  const quickSecond = await simulate(500, (call) => (call === 2 ? [10, 90] : [1500, 13_500]), [[1, 1], [61_551, 501]]);
+  assert.equal(quickSecond.refused, 0);
+  // One request is overtaken by fifty. The miscount ends with the answers under way, not with the window.
+  const late = (call: number): [number, number] => (call === 1 ? [50, 9950] : call === 2 ? [4000, 10_000] : [50, 13_950]);
+  const overtaken = await simulate(100, late, [[1, 1], [10_100, 99]]);
+  assert.ok(overtaken.seconds < 85, `overtaken requests took ${overtaken.seconds} s`);
 });
 
 test("with most of the window left, requests start 50 ms apart", async () => {
@@ -194,7 +217,7 @@ test("an answer's count does not include the requests that started after it", as
   const startOf = await scripted(4, [
     { headers: headers(3, 2, 10, 1) },
     { after: 250, headers: headers(1, 2, 10, 1) },
-    {},
+    { after: 300 },
   ]);
 
   assert.ok(startOf(3) < 700, `third request started after ${startOf(3)} ms`);
@@ -216,7 +239,7 @@ test("a late answer from a window that is over does not hold back the next one",
   // The first window ends after 200 ms. The second request belongs to it, but is answered at 450 ms.
   const startOf = await scripted(15, [
     { headers: headers(39, 0.2, 40, 2) },
-    { after: 400, headers: headers(1, 2, 40, 2) },
+    { after: 400, headers: headers(1, 0.2, 40, 2) },
     { headers: headers(39, 2, 40, 2) },
   ]);
 
@@ -249,12 +272,30 @@ test("the wait for the next window follows an answer that ends it earlier", asyn
   assert.ok(startOf(4) >= 1000 && startOf(4) < 1700, `fourth request started after ${startOf(4)} ms`);
 });
 
-test("an older answer does not bring the fast spacing back or move the end of the window", async () => {
-  // Every answer after the first is older than it: more requests left and more time left.
-  const { send, between } = limiter((call) => (call === 1 ? headers(10, 2) : headers(99, 5)));
-  await send(5);
+test("an older answer does not bring the fast spacing back", async () => {
+  // Another client has used most of the window when the third request arrives. The second one was
+  // counted before that, but its answer comes later.
+  const startOf = await scripted(6, [
+    { headers: headers(500, 60, 600) },
+    { after: 300, headers: headers(499, 60, 600) },
+    { headers: headers(100, 60, 600) },
+  ]);
 
-  assert.ok(between(0, 4) >= 360 && between(0, 4) < 900, `five requests started over ${between(0, 4)} ms`);
+  assert.ok(startOf(3) < 300, `third request started after ${startOf(3)} ms`);
+  assert.ok(startOf(6) >= 600, `sixth request started after ${startOf(6)} ms`);
+});
+
+test("a request that arrives out of order does not stop the queue for the rest of the window", async () => {
+  // The second request is overtaken by the third and fourth, so its number already includes them.
+  const startOf = await scripted(6, [
+    { headers: headers(5, 60, 600) },
+    { after: 500, headers: headers(2, 60, 600) },
+    { headers: headers(4, 60, 600) },
+    { headers: headers(3, 60, 600) },
+    {},
+  ]);
+
+  assert.ok(startOf(6) < 3000, `sixth request started after ${startOf(6)} ms`);
 });
 
 test("an explicit rate limit keeps its spacing whatever the window headers say", async () => {

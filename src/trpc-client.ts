@@ -319,38 +319,45 @@ export function createRateLimitedFetch(origFetch?: typeof fetch, rateLimit = 100
   let timer: ReturnType<typeof setTimeout> | undefined;
   let lastTime = -Infinity;
   let pausedUntil = 0;
-  // The window the server last reported: when it began, when it ends at the latest and at the
-  // earliest, its size and how many requests are left.
-  let windowStart = -Infinity;
+  // The window the server last reported: the latest and the earliest moment it can end, its size, the
+  // lowest number of requests left in an answer, and that number less the ones on their way.
   let windowEnd = -Infinity;
   let sureUntil = -Infinity;
   let windowLimit = 0;
+  let lowest = 0;
   let left = 0;
   let started = 0;
+  let settled = 0;
 
   /** `startedAt` is when the answered request started, `startedAfter` how many have started since. */
   const observe = (response: Response, startedAt: number, startedAfter: number) => {
     const now = performance.now();
-    // Once a window is over, answers to requests from before its end still carry its numbers.
-    if (now >= windowEnd) windowStart = windowEnd;
-    if (startedAt < windowStart) return response;
+    const remaining = Number(response.headers.get("ratelimit-remaining") ?? NaN);
+    const windowMs = Number(response.headers.get("ratelimit-reset") ?? NaN) * 1000;
+    // The reset counts from when the request arrived, and is rounded up to a whole second.
+    const earliestEnd = startedAt + windowMs - 1000;
+    const latestEnd = now + windowMs;
+    // A late answer from an earlier window says nothing about the present one.
+    if (latestEnd < sureUntil || (now >= windowEnd && earliestEnd < windowEnd)) return response;
 
     if (followServer) {
       const serverRateLimit = getServerRateLimit(response);
       if (serverRateLimit !== null) delayMs = rateLimitDelayMs(serverRateLimit);
     }
-    const remaining = Number(response.headers.get("ratelimit-remaining") ?? NaN);
-    const windowMs = Number(response.headers.get("ratelimit-reset") ?? NaN) * 1000;
     const reported = followServer && remaining >= 0 && windowMs > 0 && Number.isFinite(windowMs);
     if (reported) {
-      // Answers arrive out of order: within a window the lower count and the earlier end are the right ones.
-      const known = now < windowEnd;
       // The server counts a request when it arrives, so its number lacks the ones that started later.
-      left = known ? Math.min(left, remaining - startedAfter) : remaining - startedAfter;
-      windowEnd = known ? Math.min(windowEnd, now + windowMs) : now + windowMs;
-      // The reset counts from when the request arrived, and is rounded up to a whole second.
-      const earliestEnd = startedAt + windowMs - 1000;
-      sureUntil = Math.min(windowEnd, known ? Math.max(sureUntil, earliestEnd) : earliestEnd);
+      const counted = remaining - startedAfter;
+      if (earliestEnd >= windowEnd) {
+        // The first answer of a new window.
+        [windowEnd, sureUntil, lowest, left] = [latestEnd, earliestEnd, remaining, counted];
+      } else {
+        // Answers arrive out of order: within a window the lower count and the narrower end are the right ones.
+        [windowEnd, sureUntil] = [Math.min(windowEnd, latestEnd), Math.max(sureUntil, earliestEnd)];
+        [lowest, left] = [Math.min(lowest, remaining), Math.min(left, counted)];
+      }
+      // With nothing under way every request is counted, which ends a miscount from requests that arrived out of order.
+      if (settled === started) left = lowest;
       windowLimit = Number(response.headers.get("ratelimit-limit") ?? NaN);
     }
     if (response.status === 429 || remaining <= 0) {
@@ -397,6 +404,7 @@ export function createRateLimitedFetch(origFetch?: typeof fetch, rateLimit = 100
     // cast to any to satisfy overloads on fetch implementations
     Promise.resolve()
       .then(() => f(item.args[0] as any, item.args[1]))
+      .finally(() => settled++)
       .then((response) => observe(response, startedAt, started - order))
       .then(item.resolve, item.reject);
     schedule();
