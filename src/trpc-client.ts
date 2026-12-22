@@ -15,8 +15,9 @@ export interface TrpcLikeClientOptions {
   logBatches?: boolean | ((info: BatchLogInfo) => void);
   retry?: boolean | RetryOptions;
   /**
-   * Requests per minute. Without it the client starts at 200 with a non-empty API key,
-   * otherwise 100, and then follows the limit the server reports. A batch counts as one request.
+   * Requests per minute, evenly spaced. Without it the client starts at 200 with a non-empty API
+   * key, otherwise 100, and then follows the window the server reports: quickly while more than
+   * half of its requests are left, then spread over the rest of it. A batch counts as one request.
    */
   rateLimit?: number;
   /**
@@ -862,7 +863,7 @@ function createAbortableQuery(query: UntypedClient["query"]): UntypedClient["que
  * @param options.logger - Pass `true` to add `loggerLink`; disabled by default
  * @param options.fetch - Optional fetch implementation to use for requests
  * @param options.headers - Additional headers to include on every request
- * @param options.rateLimit - Requests per minute; without it the client starts at 200 with a non-empty API key, otherwise 100, and follows the server's limit
+ * @param options.rateLimit - Requests per minute, evenly spaced; without it the client starts at 200 with a non-empty API key, otherwise 100, and follows the window the server reports
  * @param options.timeoutMs - Abort and retry an HTTP request without response headers after this many milliseconds; off by default
  * @param options.maxBatchSize - Maximum operations per HTTP batch; defaults to and is capped at 50. Set to `1` to disable batching.
  * @param options.batchIntervalMs - Deprecated and unused; tRPC's `httpBatchLink` batches calls made in the same tick

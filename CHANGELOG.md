@@ -50,7 +50,8 @@
 ### Added
 - `initAPIClient` and the package-managed `client` proxy register reusable default and named
   clients. Long registry keys are stored as compact hashes, and the lazy Node.js default reads
-  `WARERA_API_KEY` on the first default procedure call when available.
+  `WARERA_API_KEY` on the first default procedure call when available, until `initAPIClient`
+  registers a default.
 - `ranking.getRankingPage` pages through a whole ranking by cursor, also with `autoPaginate`,
   and can keep the players of one country or MU. Its `limit` runs from 1 to 50 (20 without
   it). `ranking.getRankingAround` returns one entry with its neighbours. New types:
@@ -127,6 +128,8 @@
   docs.
 
 ### Fixed
+- The `apiKey` option replaces an API key given in `headers` whatever its casing. With
+  `headers: { "X-API-Key": ... }` next to `apiKey` both values were sent as one.
 - An error answer in JSON that is not a tRPC answer, such as a rate limiter's or a gateway's,
   keeps its HTTP status in `error.data` and the server's message in `error.message`. It used to
   fail as "Unable to transform response from server" without either. The headers of such an
@@ -144,7 +147,7 @@
   - `InputFor` and `ResponseFor` accept the packaged custom procedures, as `PageResult` does:
     `ResponseFor<"alliance.getById">`.
   - `InputFor` keeps the pagination options when it is given several keys at once.
-  - `client._ce<T>()` accepts an interface as well as a type alias.
+  - `client._ce<T>()` accepts an interface as well as a type alias, also with optional entries.
   - `signal` accepts `undefined`, so `{ signal: maybeSignal }` compiles with
     `exactOptionalPropertyTypes`.
 - Auto-pagination:

@@ -24,14 +24,14 @@ export type ContributionGetCountryUnrestContributionsInput = {
 	countryId: string;
 	/** Starts at 1. */
 	page?: number;
-	/** Accepted but currently ignored by the server: every page has 10 rows and the response echoes `limit: 10`. */
+	/** Accepted but currently ignored by the server: a page has up to 10 rows and the response echoes `limit: 10`. */
 	limit?: number;
 };
 export type ContributionGetRegionContributionsInput = {
 	regionId: string;
 	/** Starts at 1. */
 	page?: number;
-	/** Accepted but currently ignored by the server: every page has 10 rows and the response echoes `limit: 10`. */
+	/** Accepted but currently ignored by the server: a page has up to 10 rows and the response echoes `limit: 10`. */
 	limit?: number;
 };
 /** Page-based pagination, rather than the SDK's cursor pagination. */

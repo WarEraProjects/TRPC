@@ -13,8 +13,10 @@ Right here: [https://warera.realmarijn.nl/api-explorer](https://warera.realmarij
 - End-to-end TypeScript typing for inputs and responses.
 - Procedure discovery via IntelliSense (no manual endpoint hunting).
 - Automatic request batching to reduce network overhead and improve throughput. The API counts a batch as one request against the rate limit.
-- Built-in rate limiting that follows the limit and the reset time the server reports, so your app degrades gracefully under throttling.
+- Built-in rate limiting that follows the window the server reports: a short job is done quickly, a long one is spread out, and your app degrades gracefully under throttling. See [Rate limit](#rate-limit).
 - Automatic retries for failed batches on dropped connections and transient HTTP failures.
+- Errors you can recognise without installing `@trpc/client`. See [Errors](#errors).
+- One shared client for a whole app, if you want it. See [Package-managed clients](#package-managed-clients).
 - Queries are sent as POST with the input in the body, so long inputs never hit a URL length limit.
 - Cancellation with an `AbortSignal` per call and an optional request timeout.
 - **Automatic cursor-based pagination** with type-safe async iterators. See [Auto-Pagination Guide](./docs/AUTO_PAGINATION.md).
@@ -26,7 +28,8 @@ documented API endpoints without the developers' written permission. Most proced
 SDK are not in the API's `openapi.json`. Asked about this, the WarEra developer Dog answered on
 12 October 2026: a procedure that answers to a WarEra API key without a player session may be
 used, and one that needs a player session may not. Every procedure in this SDK works with an
-API key alone; `npm run check:procedures` checks that against the live API.
+API key alone; `npm run check:procedures`, run with a key, reports one that is gone or needs a
+player session.
 
 ## Install
 ```bash
@@ -44,6 +47,8 @@ or reports a peer conflict.
 ## AI usage guide
 
 For AI coding agents, see the [AI usage guide](./docs/AI_USAGE.md) for typed procedure discovery, request batching, and bounded pagination. The repository also provides an [llms.txt index](https://github.com/WarEraProjects/TRPC/blob/main/llms.txt).
+
+To read whole transaction histories, see [Fetching and caching transaction history](./docs/TRANSACTION_FETCHING.md).
 
 ## Usage
 ```ts
@@ -74,10 +79,14 @@ main().catch((err) => {
 ```
 
 ### Package-managed clients
+This is optional: `createAPIClient` works on its own, as above. It saves an app with several modules
+from passing a client around, and whatever uses the same client shares its rate limit queue.
+
 Use `initAPIClient` to register a client once and import the shared `client` proxy. The first
 registration for a key wins; pass `false` as the third argument for a named client that should
 not replace the default. Without a registered default, the proxy waits until a default procedure
-is called, then lazily reads `process.env.WARERA_API_KEY` in Node.js when available.
+is called, then lazily reads `process.env.WARERA_API_KEY` in Node.js when available. With the key
+there, no `initAPIClient` is needed. A default registered later takes over from then on.
 
 ```ts
 import { client, initAPIClient } from "@wareraprojects/api";
@@ -91,8 +100,34 @@ const user = await client.main.user.getUserLite({ userId: "user-id" });
 
 Calling `initAPIClient(options, key, true)` makes that named client the default. `client.default`
 always accesses the current default explicitly. A name that is also an API group, such as `user`,
-is a type error, because `client.user` belongs to the default client. Keys longer than 20
-characters are stored under a short hash; this is only a compact registry name, not secret storage.
+is a type error, because `client.user` belongs to the default client; a name in a plain `string`
+variable is not checked. Keys longer than 20 characters are stored under a short hash; this is only
+a compact registry name, not secret storage.
+
+### Types
+Inputs and results are inferred. To name them, use `InputFor` and `ResponseFor`, which take every
+procedure of the package:
+
+```ts
+import type { InputFor, ResponseFor } from "@wareraprojects/api";
+
+type BattleFilter = InputFor<"battle.getBattles">;
+type Alliance = ResponseFor<"alliance.getById">;
+```
+
+A procedure the package does not have yet can be added with its types through `_ce`. The
+[terms of use](#terms-of-use) apply to it as well.
+
+```ts
+interface MyEndpoints {
+  "someArea.getSomething": { input: { id: string }; output: { name: string } };
+}
+
+const extended = client._ce<MyEndpoints>();
+const something = await extended.someArea.getSomething({ id: "some-id" });
+```
+
+If it takes no input and the server rejects `{}`, name it in the `voidInputProcedures` option.
 
 ### Rate limit
 The API allows 100 requests per minute without a key and 500 with one (measured in November 2026).
@@ -105,14 +140,18 @@ header. While more than half of the window's requests are left, requests start 5
 short job is done quickly. After that the rest is spread over the remaining time, at most twice
 the even spacing apart, so a long crawl keeps moving.
 When `ratelimit-remaining` reaches 0 or the server answers 429, the client holds further requests
-until `ratelimit-reset`.
+until the window ends, or for as long as `Retry-After` asks. Programs that share a key share its
+window, so each of them slows down when another one uses it. A server that sends none of these
+headers gets evenly spaced requests.
 
-Setting `rateLimit` fixes the spacing to that value; the pause on an exhausted window still applies.
+Setting `rateLimit` spaces all requests evenly, `60000 / rateLimit` ms apart; the pause on an
+exhausted window still applies.
 
 ### Cancellation and timeouts
 Every procedure takes an optional second argument with an `AbortSignal`. An aborted call rejects
-at once. Calls made in the same tick share one HTTP request; that request is cancelled, or never
-sent while it still waits for the rate limiter, once every call in it has been aborted.
+at once. Calls made in the same tick share one HTTP request, up to 50 of them; that request is
+cancelled, or never sent while it still waits for the rate limiter, once every call in it has been
+aborted.
 
 ```ts
 const controller = new AbortController();
@@ -147,7 +186,11 @@ try {
 its batch, for headers such as `ratelimit-reset`. Without a usable answer `data` is missing and
 `cause` tells why: a `TimeoutError` after `timeoutMs`, the reason the signal was aborted with (an
 `AbortError` by default), or the network error. A request that failed for a transient reason has
-been retried by then, unless the server asked for a longer wait than `retry.maxDelayMs`.
+been retried by then, unless `retry` is `false` or the server asked for a longer wait than
+`retry.maxDelayMs`.
+
+An answer that is not the API's own, such as a gateway's 502 page, also keeps its HTTP status. Its
+`code` is `TOO_MANY_REQUESTS` for a 429 and `INTERNAL_SERVER_ERROR` otherwise.
 
 ## Custom endpoint constraints
 
@@ -188,7 +231,7 @@ been retried by then, unless the server asked for a longer wait than `retry.maxD
   `tournament.getLastTournament` may return one without them.
 - `shop.getTopGiftGivers` rows carried only `_id` and `giftCount` on 2026-11-04; `username`
   stays optional in the type.
-- The response types were rechecked against live responses on 2026-11-04. Fields the API no
+- The response types were last compared with live responses on 2026-12-22. Fields the API no
   longer returns are gone from the types; most belong to mechanics v0.27 removed (player
   workers and work offers, hiring, party ethics, deposits, production bonuses).
 - `user.getUserLite` no longer returns `skills` or `skillsExpiration`: read them from
@@ -311,9 +354,9 @@ Open up a ticket here: https://github.com/WarEraProjects/TRPC/issues
 
 `npm test` runs the offline unit suite in `tests/unit` with mocked fetch responses.
 It needs no API key, `.env`, response cache, or live API access. The suite covers
-transport retries, cursor pagination, custom endpoint input handling, and void-input
-procedures. Compile-time checks also verify required inputs, pagination overloads,
-response shapes, and custom endpoint type contracts.
+transport retries, the rate limiter, errors, the shared client, cursor pagination, custom
+endpoint input handling, and void-input procedures. Compile-time checks also verify required
+inputs, pagination overloads, response shapes, and custom endpoint type contracts.
 
 | Command | Purpose |
 |---|---|
@@ -323,7 +366,7 @@ response shapes, and custom endpoint type contracts.
 | `npm run test:integration:custom` | Validate custom endpoints against the live API. |
 | `npm run test:integration` | Run all live integration tests by API area. |
 | `npm run benchmark:api` | Run the former default test: a live countries/users/companies crawl. |
-| `npm run check:procedures` | Check every SDK procedure against the live API: gone, needs a session, or newly documented. One request of the rate limit per 50 procedures. `-- --also a.b,c.d` probes further names. |
+| `npm run check:procedures` | Check every SDK procedure against the live API: gone, needs a session, or newly documented. One request of the rate limit per 50 procedures. `-- --also a.b,c.d` probes further names, over GET, where the server refuses a mutation. |
 
 Live commands load `.env` using dotenv. Copy `.env-example` to `.env` and set
 `WARERA_API_KEY`. Exported environment variables also work; if your key is in
