@@ -330,26 +330,30 @@ export function createRateLimitedFetch(origFetch?: typeof fetch, rateLimit = 100
     const now = performance.now();
     // Once a window is over, answers to requests from before its end still carry its numbers.
     if (now >= windowEnd) windowStart = windowEnd;
-    const current = startedAt >= windowStart;
+    if (startedAt < windowStart) return response;
+
     if (followServer) {
       const serverRateLimit = getServerRateLimit(response);
       if (serverRateLimit !== null) delayMs = rateLimitDelayMs(serverRateLimit);
     }
     const remaining = Number(response.headers.get("ratelimit-remaining") ?? NaN);
     const windowMs = Number(response.headers.get("ratelimit-reset") ?? NaN) * 1000;
-    const resetMs = response.status === 429 ? getServerRetryDelayMs(response) : windowMs;
-    if (response.status === 429 || (current && remaining <= 0)) {
-      // Without a time of its own the answer means the end of the window that is already known.
-      const until = resetMs !== null && Number.isFinite(resetMs) ? now + resetMs : windowEnd;
-      pausedUntil = Math.max(pausedUntil, until);
-    }
-    if (followServer && current && remaining >= 0 && windowMs > 0 && Number.isFinite(windowMs)) {
+    const reported = followServer && remaining >= 0 && windowMs > 0 && Number.isFinite(windowMs);
+    if (reported) {
       // Answers arrive out of order: within a window the lower count and the earlier end are the right ones.
       const known = now < windowEnd;
       // The server counts a request when it arrives, so its number lacks the ones that started later.
       left = known ? Math.min(left, remaining - startedAfter) : remaining - startedAfter;
       windowEnd = known ? Math.min(windowEnd, now + windowMs) : now + windowMs;
       windowLimit = Number(response.headers.get("ratelimit-limit") ?? NaN);
+    }
+    if (response.status === 429 || remaining <= 0) {
+      // The wait the server asks for, or else the end of the window. Without either there is nothing to wait for.
+      const retryAfterMs = response.headers.has("retry-after") ? getServerRetryDelayMs(response) : null;
+      const until = retryAfterMs !== null ? now + retryAfterMs : now < windowEnd ? windowEnd : now + windowMs;
+      if (until > pausedUntil) pausedUntil = until;
+    }
+    if (reported) {
       // The next start may be waiting for the longer spacing that was right before.
       clearTimeout(timer);
       timer = undefined;

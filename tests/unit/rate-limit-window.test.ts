@@ -147,6 +147,20 @@ test("a late answer from a window that is over does not hold back the next one",
   assert.ok(startOf(15) < 1500, `fifteenth request started after ${startOf(15)} ms`);
 });
 
+test("late answers do not hold requests longer than the window they belong to", async () => {
+  // The window ends after 1 s with nothing left. The answer that says so comes just before the end,
+  // a 429 of the same window comes 300 ms after it. Both still name the time that was left back then.
+  const startOf = await scripted(12, [
+    { headers: headers(2, 1, 10, 1) },
+    { after: 750, headers: headers(0, 0.8, 10, 1) },
+    { after: 900, status: 429, headers: headers(0, 0.6, 10, 1) },
+    { headers: headers(39, 2, 40, 2) },
+  ]);
+
+  assert.ok(startOf(4) >= 900 && startOf(4) < 1400, `fourth request started after ${startOf(4)} ms`);
+  assert.ok(startOf(12) < 1750, `twelfth request started after ${startOf(12)} ms`);
+});
+
 test("an older answer does not bring the fast spacing back or move the end of the window", async () => {
   // Every answer after the first is older than it: more requests left and more time left.
   const { send, between } = limiter((call) => (call === 1 ? headers(10, 1) : headers(99, 5)));
