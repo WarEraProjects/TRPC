@@ -328,6 +328,8 @@ export function createRateLimitedFetch(origFetch?: typeof fetch, rateLimit = 100
   let left = 0;
   let started = 0;
   let settled = 0;
+  // A failed request may have been counted all the same, and no answer will tell.
+  let failed = false;
 
   /** `startedAt` is when the answered request started, `startedAfter` how many have started since. */
   const observe = (response: Response, startedAt: number, startedAfter: number) => {
@@ -350,14 +352,14 @@ export function createRateLimitedFetch(origFetch?: typeof fetch, rateLimit = 100
       const counted = remaining - startedAfter;
       if (earliestEnd >= windowEnd) {
         // The first answer of a new window.
-        [windowEnd, sureUntil, lowest, left] = [latestEnd, earliestEnd, remaining, counted];
+        [windowEnd, sureUntil, lowest, left, failed] = [latestEnd, earliestEnd, remaining, counted, false];
       } else {
         // Answers arrive out of order: within a window the lower count and the narrower end are the right ones.
         [windowEnd, sureUntil] = [Math.min(windowEnd, latestEnd), Math.max(sureUntil, earliestEnd)];
         [lowest, left] = [Math.min(lowest, remaining), Math.min(left, counted)];
       }
       // With nothing under way every request is counted, which ends a miscount from requests that arrived out of order.
-      if (settled === started) left = lowest;
+      if (settled === started && !failed) left = lowest;
       windowLimit = Number(response.headers.get("ratelimit-limit") ?? NaN);
     }
     if (response.status === 429 || remaining <= 0) {
@@ -412,6 +414,7 @@ export function createRateLimitedFetch(origFetch?: typeof fetch, rateLimit = 100
         },
         (error) => {
           settled++;
+          failed = true;
           throw error;
         }
       )

@@ -298,30 +298,60 @@ test("a request that arrives out of order does not stop the queue for the rest o
   assert.ok(startOf(6) < 3000, `sixth request started after ${startOf(6)} ms`);
 });
 
-test("answers that come in at the same moment are all counted before the next request starts", async () => {
+/** A limiter whose requests are answered by hand, or fail when their signal aborts. */
+function byHand() {
   const answers: ((response: Response) => void)[] = [];
-  const limited = createRateLimitedFetch(
-    (() => new Promise<Response>((resolve) => answers.push(resolve))) as typeof fetch, 6000, true
-  );
-  const controller = new AbortController();
-  const send = () => limited("https://api.example.test/trpc/a", { signal: controller.signal });
-  const answer = (call: number, remaining: number) =>
-    answers[call - 1](new Response("ok", { headers: headers(remaining, 2, 10, 1) }));
+  const limited = createRateLimitedFetch(((_url: unknown, init?: RequestInit) =>
+    new Promise<Response>((resolve, reject) => {
+      answers.push(resolve);
+      init?.signal?.addEventListener("abort", () => reject(init.signal?.reason), { once: true });
+    })) as typeof fetch, 6000, true);
+  return {
+    send: (signal?: AbortSignal) => limited("https://api.example.test/trpc/a", { signal }),
+    answer: (call: number, remaining: number) =>
+      answers[call - 1](new Response("ok", { headers: headers(remaining, 2, 10, 1) })),
+    started: () => answers.length,
+  };
+}
 
+test("answers that come in at the same moment are all counted before the next request starts", async () => {
+  const { send, answer, started } = byHand();
   const first = send();
   await sleep(10);
   answer(1, 2);
   await first;
-  const sent = [send(), send(), send()];
+  const fourth = new AbortController();
+  const sent = Promise.allSettled([send(), send(), send(fourth.signal)]);
   // The second and third start 200 ms apart and take what is left. The fourth waits for the next window.
   await sleep(750);
-  assert.equal(answers.length, 3);
+  assert.equal(started(), 3);
   answer(2, 1);
   answer(3, 0);
   await sleep(50);
-  assert.equal(answers.length, 3, "a fourth request started with nothing left");
-  controller.abort();
-  await Promise.allSettled(sent);
+  assert.equal(started(), 3, "a fourth request started with nothing left");
+  fourth.abort();
+  await sent;
+});
+
+test("a request that fails does not give its place in the window back", async () => {
+  const { send, answer, started } = byHand();
+  const first = send();
+  await sleep(10);
+  answer(1, 2);
+  await first;
+  const third = new AbortController();
+  const fourth = new AbortController();
+  const sent = Promise.allSettled([send(), send(third.signal), send(fourth.signal)]);
+  await sleep(750);
+  assert.equal(started(), 3);
+  // The server has counted the third request when its caller gives it up. The answer to the second
+  // one is from before that, so its 1 left is taken already.
+  third.abort();
+  answer(2, 1);
+  await sleep(50);
+  assert.equal(started(), 3, "a fourth request started with nothing left");
+  fourth.abort();
+  await sent;
 });
 
 test("an explicit rate limit keeps its spacing whatever the window headers say", async () => {
