@@ -3,9 +3,11 @@ import { integrationTest, assert, client } from "./helpers/context";
 let cachedBattle: Promise<{ battleId: string; countryId: string }> | undefined;
 function getActiveBattle() {
   return cachedBattle ??= (async () => {
-    const { items: [battle] } = await client.battle.getBattles({ isActive: true, limit: 1 });
-    assert(battle, "expected an active battle");
-    return { battleId: battle._id, countryId: battle.attacker.country };
+    // Tournament battles have no countries.
+    const { items } = await client.battle.getBattles({ isActive: true, limit: 100 });
+    const battle = items.find((item) => item.attacker.country);
+    assert(battle, "expected an active battle between countries");
+    return { battleId: battle._id, countryId: battle.attacker.country! };
   })();
 }
 

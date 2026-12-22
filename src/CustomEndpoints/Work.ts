@@ -1,18 +1,18 @@
 /**
  * `getStatsByUserId` and `getStatsByCompany` require a
  * WarEra Premium API key; normal keys receive HTTP 403 "Premium required".
- * `days` defaults server-side and is capped at 60.
+ * `days` is 30 without it and at most 90 (at most 60 on 2026-11-24).
  */
 export type WorkGetStatsByUserIdInput = {
 	userId: string;
-	/** Between 1 and 60. */
+	/** Between 1 and 90. */
 	days?: number;
 	timezone?: string;
 };
 
 export type WorkGetStatsByCompanyInput = {
 	companyId: string;
-	/** Between 1 and 60. */
+	/** Between 1 and 90. */
 	days?: number;
 	timezone?: string;
 };
@@ -31,6 +31,7 @@ export type WorkStatsItem = {
 	automatedEngine?: number;
 	/** On half of the `getStatsByUserId` rows read on 2026-11-24. */
 	workerProd?: number;
+	profit?: number;
 };
 
 export type WorkGetLastByEmployeeInput = {
@@ -48,12 +49,13 @@ export type EmployeeWork = {
 	tool?: { code: string; skills: { production: number }; state: number; maxState: number };
 	/** `"toolbox"` on 6 of 600 rows read on 2026-11-24. */
 	foundItemCode?: string;
+	ppValue: number;
 	createdAt: string;
 };
 
 export type WorkGetStatsByEmployeeInput = {
 	employeeId: string;
-	/** A whole number from 1 to 60; 30 without it. */
+	/** A whole number from 1 to 90; 30 without it. */
 	days?: number;
 };
 
@@ -63,6 +65,7 @@ export type EmployeeWorkStatsItem = {
 	total: number;
 	wage: number;
 	employeeProd: number;
+	profit: number;
 };
 
 export type WorkCustomEndpoints = {
@@ -84,11 +87,10 @@ export type WorkCustomEndpoints = {
 		output: EmployeeWork[];
 	};
 	/**
-	 * An employee's work per day, oldest first: one row for each day from `days` days ago through
-	 * today, so `days` + 1 rows, with zeros on a day without work. On 2026-11-24 no row was older
-	 * than 2026-10-26, and an employee without work in the span returned `[]`. Answers for any
-	 * owner's employee, and with `[]` for an unknown id. Needs an API key, under the same caveat
-	 * as `work.getLastByEmployee`.
+	 * An employee's work per day, oldest first: one row for each day from the first one with work
+	 * in the last `days` days through today, with zeros on a day without work in between. An
+	 * employee without work in the span returned `[]`. Answers for any owner's employee, and with
+	 * `[]` for an unknown id. Needs an API key, under the same caveat as `work.getLastByEmployee`.
 	 */
 	"work.getStatsByEmployee": {
 		input: WorkGetStatsByEmployeeInput;

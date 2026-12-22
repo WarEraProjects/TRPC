@@ -26,10 +26,7 @@ export type MuSponsorship = {
 	mu: string;
 	/** The law that offered it. */
 	law: string;
-	/**
-	 * `"offered"` or `"active"` on 2026-11-24. Every `past` list was empty that day, so the
-	 * values of ended sponsorships are unverified.
-	 */
+	/** `"offered"` or `"active"` on 2026-11-24, and `"ended"` on one past sponsorship read on 2026-12-22. */
 	status: string;
 	offeredAt: string;
 	/** Set on an offer that waits for the MU's answer. */
@@ -39,7 +36,11 @@ export type MuSponsorship = {
 	acceptedBy?: string;
 	/** User ids. */
 	kickedUsers: string[];
-	live: boolean;
+	/** Absent on an ended sponsorship. */
+	live?: boolean;
+	/** Set on an ended sponsorship, as is `endReason`. */
+	endedAt?: string;
+	endReason?: string;
 	createdAt: string;
 	updatedAt: string;
 	__v: number;

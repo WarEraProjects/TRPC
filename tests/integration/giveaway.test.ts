@@ -9,5 +9,6 @@ integrationTest("giveaway.getManyPaginated", async () => {
     assert(typeof value.items[0]._id === "string", "expected string _id on first giveaway");
     assert(isObject(value.items[0].prize), "expected prize object on first giveaway");
     assert(Array.isArray(value.items[0].winners), "expected winners array on first giveaway");
+    assert(typeof value.items[0].participantsCount === "number", "expected numeric participantsCount on first giveaway");
   }
 });

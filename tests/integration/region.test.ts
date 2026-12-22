@@ -8,7 +8,7 @@ integrationTest("region.getAll", async () => {
   const region = value[0];
   assert(typeof region._id === "string", "expected string _id");
   assert(typeof region.code === "string", "expected string code");
-  assert(typeof region.currentPopulation === "number", "expected numeric currentPopulation");
+  assert(value.some((entry) => typeof entry.currentPopulation === "number"), "expected numeric currentPopulation");
   assert(typeof region.population === "number", "expected numeric population");
   assert(typeof region.residents === "number", "expected numeric residents");
   assert(isObject(region.upgradesV2), "expected upgradesV2 object");

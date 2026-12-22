@@ -30,6 +30,7 @@ export type * from "./Party";
 export type * from "./RankingSnapshot";
 export type * from "./Region";
 export type * from "./Search";
+export type * from "./SeasonalEvent";
 export type * from "./Shop";
 export type * from "./StateArmyExpense";
 export type * from "./SubGiftDrop";
@@ -73,6 +74,7 @@ import type { PartyCustomEndpoints } from "./Party";
 import type { RankingSnapshotCustomEndpoints } from "./RankingSnapshot";
 import type { RegionCustomEndpoints } from "./Region";
 import type { SearchCustomEndpoints } from "./Search";
+import type { SeasonalEventCustomEndpoints } from "./SeasonalEvent";
 import type { ShopCustomEndpoints } from "./Shop";
 import type { StateArmyExpenseCustomEndpoints } from "./StateArmyExpense";
 import type { SubGiftDropCustomEndpoints } from "./SubGiftDrop";
@@ -117,6 +119,7 @@ export type WarEraCustomEndpoints =
 	& RankingSnapshotCustomEndpoints
 	& RegionCustomEndpoints
 	& SearchCustomEndpoints
+	& SeasonalEventCustomEndpoints
 	& ShopCustomEndpoints
 	& StateArmyExpenseCustomEndpoints
 	& SubGiftDropCustomEndpoints

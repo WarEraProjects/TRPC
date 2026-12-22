@@ -26,6 +26,7 @@ integrationTest("employeeEvent.getHistory", async () => {
   assert(Array.isArray(value), "expected an event array");
   for (const [index, event] of value.entries()) {
     assert(event.participants.includes(employeeId), "expected the employee among the participants");
-    if (index > 0) assert(value[index - 1].createdAt >= event.createdAt, "expected newest first");
+    assert(typeof event.resolvedAt === "string", "expected only resolved events");
+    if (index > 0) assert(value[index - 1].resolvedAt! >= event.resolvedAt, "expected the last one resolved first");
   }
 });

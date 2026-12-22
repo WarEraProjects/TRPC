@@ -1689,6 +1689,7 @@ export interface operations {
                     cursor?: string;
                     memberId?: string;
                     userId?: string;
+                    /** @description At most 50 characters. */
                     search?: string;
                 };
             };

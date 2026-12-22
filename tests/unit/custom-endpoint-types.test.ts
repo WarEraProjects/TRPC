@@ -2,28 +2,39 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type {
   APIClient,
+  BattleGetByIdResponse,
+  BattleListItem,
+  BattleLootPoolItem,
   BattleRankingItem,
+  BattleRoundHistoryItem,
   CompanyGetByIdResponse,
   CongressSeat,
   CustomEndpointDefinition,
   Employee,
   EmployeeEvent,
+  EmployeeEventAppliedEffect,
+  EmployeeEventCost,
+  EmployeeEventImpact,
   EmployeeEventOutcome,
   EmployeeGetCompanyRosterResponse,
   EmployeeWork,
   EmployeeWorkStatsItem,
   GameConfigBadges,
   GameStatHolderCount,
+  Giveaway,
   GovernmentMinister,
   InputFor,
   ItemTradingGetItemTradingResponse,
   ItemTradingValue,
   LeagueGetUserLeagueResponse,
   LeagueReward,
+  LiveBattleSummary,
   Manager,
   ManagerOffer,
   ManagerOfferGetManyPaginatedResponse,
+  MapGetCountryShapesResponse,
   MapGetMapDataResponse,
+  MapGetRegionStateResponse,
   MapRegionProperties,
   MercenaryContractAuctionBidEligibility,
   MercenaryContractAuctionListItem,
@@ -44,6 +55,7 @@ import type {
   RankingType,
   Region,
   RegionActiveBattle,
+  SeasonalEventGetOpenResponse,
   SkinGift,
   StateArmyExpenseEntry,
   StrategicResourceBonuses,
@@ -52,7 +64,9 @@ import type {
   TradingOrderBook,
   UserGetUserByIdResponse,
   UserGetUserLiteResponse,
+  UserLeveling,
   UserSkills,
+  UserStatsDetails,
   WarEraCustomEndpoints,
   WorkStatsItem,
 } from "../../src";
@@ -232,6 +246,9 @@ export function typeOnly(client: APIClient) {
   void client.mercenaryContractAuction.getActiveAuctions();
   void client.article.getPinnedArticles();
   void client.assetSale.getLastSkinGifts();
+  void client.map.getRegionState();
+  void client.map.getCountryShapes();
+  void client.seasonalEvent.getOpen();
 
   // Parameters the server ignores are not part of the input types.
   // Definitions built with the exported helper keep their input.
@@ -256,10 +273,10 @@ export function typeOnly(client: APIClient) {
 }
 
 // Response shapes.
-type _companyFreeMoves = Expect<Equal<CompanyGetByIdResponse["freeMoves"], number>>;
+type _companyFreeMoves = Expect<Equal<CompanyGetByIdResponse["freeMoves"], number | undefined>>;
 type _companyWorkerCountRemoved = Expect<Equal<"workerCount" extends keyof CompanyGetByIdResponse ? true : false, false>>;
 type _activeBattle = Expect<Equal<Region["activeBattle"], RegionActiveBattle | undefined>>;
-type _population = Expect<Equal<Region["currentPopulation"], number>>;
+type _population = Expect<Equal<Region["currentPopulation"], number | undefined>>;
 type _orderCountry = Expect<Equal<PublicTradingOrder["country"], string | undefined>>;
 type _bookOrder = Expect<Equal<TradingOrderBook["sellOrders"][number], PublicTradingOrder>>;
 type _tradingDay = Expect<Equal<ItemTradingGetItemTradingResponse["values"][number], ItemTradingValue>>;
@@ -315,6 +332,44 @@ type _bidEligibility = Expect<Equal<Awaited<ReturnType<APIClient["mercenaryContr
 type _leaguePlace = Expect<Equal<LeagueGetUserLeagueResponse["placeRewards"][number], LeagueReward | null>>;
 type _muLeagueMove = Expect<Equal<MuLeagueGetMuLeagueResponse["rows"][number]["move"], MuLeagueMove>>;
 type _muLeagueDivisions = Expect<Equal<Awaited<ReturnType<APIClient["muLeague"]["getDivisionCounts"]>>["mus"], number[]>>;
+
+// Tournament battles lack the war, the countries and the defender's region.
+type _battleWar = Expect<Equal<BattleListItem["war"], string | undefined>>;
+type _battleByIdWar = Expect<Equal<BattleGetByIdResponse["war"], string | undefined>>;
+type _attackerCountry = Expect<Equal<BattleListItem["attacker"]["country"], string | undefined>>;
+type _defenderRegion = Expect<Equal<BattleListItem["defender"]["region"], string | undefined>>;
+type _roundCountry = Expect<Equal<BattleListItem["currentRound"]["attacker"]["country"], string | undefined>>;
+type _sideTeam = Expect<Equal<BattleGetByIdResponse["attacker"]["tournamentTeam"], string | undefined>>;
+type _battleTournament = Expect<Equal<BattleListItem["tournament"], string | undefined>>;
+// Round history entries are objects, not ids.
+type _listHistory = Expect<Equal<BattleListItem["roundsHistory"], BattleRoundHistoryItem[]>>;
+type _byIdHistory = Expect<Equal<BattleGetByIdResponse["roundsHistory"], BattleRoundHistoryItem[]>>;
+type _liveHistory = Expect<Equal<LiveBattleSummary["roundHistory"], BattleRoundHistoryItem[]>>;
+// Loot can be armour, which has no attack.
+type _lootAttack = Expect<Equal<BattleLootPoolItem["item"]["skills"]["attack"], number | undefined>>;
+type _rankingLoot = Expect<Equal<BattleRankingItem["lootItem"], BattleLootPoolItem["item"] | undefined>>;
+
+type ByIdStats = NonNullable<UserGetUserByIdResponse["stats"]>;
+type _byIdWealth = Expect<Equal<ByIdStats["wealth"], UserStatsDetails["wealth"]>>;
+type _byIdDamages = Expect<Equal<ByIdStats["damagesCount"], number | undefined>>;
+type _byIdUnlistedStat = Expect<Equal<ByIdStats["unlisted"], unknown>>;
+type _byIdDate = Expect<Equal<UserGetUserByIdResponse["dates"]["lastConnectionAt"], string>>;
+type _byIdUnlistedDate = Expect<Equal<UserGetUserByIdResponse["dates"]["unlisted"], unknown>>;
+type _prestigeRemoved = Expect<Equal<"prestige" extends keyof UserLeveling ? true : false, false>>;
+type _mastery = Expect<Equal<UserSkills["attack"]["mastery"], number>>;
+
+type _participantsRemoved = Expect<Equal<"participants" extends keyof Giveaway ? true : false, false>>;
+type _participantsCount = Expect<Equal<Giveaway["participantsCount"], number>>;
+
+type _effectEmployee = Expect<Equal<EmployeeEventAppliedEffect["employee"], string | undefined>>;
+type _effectAmount = Expect<Equal<EmployeeEventAppliedEffect["amount"], number | "full" | undefined>>;
+type _costAmount = Expect<Equal<EmployeeEventCost["amount"], number | undefined>>;
+type _eventImpact = Expect<Equal<EmployeeEventOutcome["impact"], EmployeeEventImpact[] | undefined>>;
+
+type _regionState = Expect<Equal<Awaited<ReturnType<APIClient["map"]["getRegionState"]>>, MapGetRegionStateResponse>>;
+type _regionStateLabel = Expect<Equal<MapGetRegionStateResponse["regions"][number]["label"]["activeBaseLevel"], number | undefined>>;
+type _countryShapes = Expect<Equal<Awaited<ReturnType<APIClient["map"]["getCountryShapes"]>>, MapGetCountryShapesResponse>>;
+type _seasonalEvent = Expect<Equal<Awaited<ReturnType<APIClient["seasonalEvent"]["getOpen"]>>, SeasonalEventGetOpenResponse>>;
 
 /** The id a ranking entry is about: a user in player rankings, else the country, MU or alliance. */
 function rankedEntity(entry: RankingItem): string | undefined {

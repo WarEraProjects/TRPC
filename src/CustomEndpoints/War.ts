@@ -14,6 +14,7 @@ export type War = {
 	battles: unknown[];
 	priority?: string | null;
 	priorityEndAt?: string | null;
+	lastBattleOpenedAt?: string;
 	createdAt: string;
 	updatedAt: string;
 	__v: number;

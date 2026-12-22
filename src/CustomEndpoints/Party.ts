@@ -5,6 +5,7 @@ export type PartyGetByIdInput = {
 export type PartyGetByIdResponse = {
 	_id: string;
 	name: string;
+	nameLower: string;
 	description?: string;
 	country: string;
 	region: string;

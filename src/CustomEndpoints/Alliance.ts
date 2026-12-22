@@ -70,6 +70,7 @@ export interface AllianceMemberCountry {
 export type Alliance = {
 	_id: string;
 	name: string;
+	nameLower: string;
 	scheme: string;
 	mapAccent: string;
 	leader: string;
