@@ -75,6 +75,9 @@
   `subGiftDrop.getEntrants` support `autoPaginate`.
 - The response crawler (`npm run allEndpoints`) also fetches `ranking.getRankingPage` and
   `ranking.getRankingAround`.
+- `docs/AI_USAGE.md` and `docs/TRANSACTION_FETCHING.md` guide coding agents through finding
+  procedures, batching, bounded pagination and transaction backfills; `llms.txt` indexes the
+  docs.
 
 ### Fixed
 - The package ships `docs/`, so the README's links to the auto-pagination guide also work in
