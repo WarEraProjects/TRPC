@@ -22,7 +22,7 @@ export type PaginationOptions = {
 /** Options for a single call, passed as the second argument. */
 export type CallOptions = {
   /** Aborts the call. With `autoPaginate` it aborts the page that is loading and ends the iteration. */
-  signal?: AbortSignal;
+  signal?: AbortSignal | undefined;
 };
 
 export type CustomEndpointDefinition<Input = never, Output = unknown> = {
@@ -32,12 +32,20 @@ export type CustomEndpointDefinition<Input = never, Output = unknown> = {
 
 export type CustomEndpointMap = Record<string, CustomEndpointDefinition<any, any>>;
 
-type BaseInputFor<K extends ProcedureKey> = K extends keyof ApiInputOverrides
-  ? ApiInputOverrides[K]
-  : operations[K] extends {
-  requestBody?: infer RB;
-}
-  ? JsonContent<RB>
+// Constrains by the map's own keys, because an interface has no index signature. A mapped type
+// over a primitive is that primitive, so `object` has to rule those out.
+type CustomEndpointShape<T> = object & { [K in keyof T]: CustomEndpointDefinition<any, any> };
+
+type BaseInputFor<K extends ProcedureKey | keyof PackagedCustomEndpointDefinitions> = K extends ProcedureKey
+  ? K extends keyof ApiInputOverrides
+    ? ApiInputOverrides[K]
+    : operations[K] extends {
+        requestBody?: infer RB;
+      }
+    ? JsonContent<RB>
+    : never
+  : K extends keyof PackagedCustomEndpointDefinitions
+  ? PackagedCustomEndpointDefinitions[K]["input"]
   : never;
 
 // No input at all: `never` for a custom endpoint without `input`, `Record<string, never>` for an
@@ -46,7 +54,7 @@ type BaseInputFor<K extends ProcedureKey> = K extends keyof ApiInputOverrides
 type IsNoInput<T> = [T] extends [Record<string, never>] ? true : false;
 
 // Auto-detect if endpoint supports pagination: check if input has "cursor" property
-type IsPaginatedResponse<K extends ProcedureKey> = IsNoInput<BaseInputFor<K>> extends true
+type IsPaginatedResponse<K extends ProcedureKey | keyof PackagedCustomEndpointDefinitions> = IsNoInput<BaseInputFor<K>> extends true
   ? false
   : BaseInputFor<K> extends { cursor?: any } ? true : false;
 
@@ -56,7 +64,7 @@ type ExtractItems<T> = T extends { items: infer I }
     : never
   : never;
 
-export type InputFor<K extends ProcedureKey> = IsPaginatedResponse<K> extends true
+export type InputFor<K extends ProcedureKey | keyof PackagedCustomEndpointDefinitions> = IsPaginatedResponse<K> extends true
   ? BaseInputFor<K> & Partial<PaginationOptions>
   : BaseInputFor<K>;
 
@@ -68,26 +76,24 @@ type ResponseFromOpenApi<K extends ProcedureKey> = operations[K] extends {
     : JsonContent<R>
   : unknown;
 
-export type ResponseFor<K extends ProcedureKey> = K extends keyof ApiResponseOverrides
-  ? ApiResponseOverrides[K]
-  : K extends keyof Responses
-  ? Responses[K]
-  : ResponseFromOpenApi<K>;
+export type ResponseFor<K extends ProcedureKey | keyof PackagedCustomEndpointDefinitions> = K extends ProcedureKey
+  ? K extends keyof ApiResponseOverrides
+    ? ApiResponseOverrides[K]
+    : K extends keyof Responses
+    ? Responses[K]
+    : ResponseFromOpenApi<K>
+  : K extends keyof PackagedCustomEndpointDefinitions
+  ? PackagedCustomEndpointDefinitions[K]["output"]
+  : never;
 
 export type PageResultFromOutput<TOutput> = {
   items: ExtractItems<TOutput>[];
   cursor: string;
 };
 
-type OutputForKey<K> = K extends ProcedureKey
-  ? ResponseFor<K>
-  : K extends keyof PackagedCustomEndpointDefinitions
-  ? PackagedCustomEndpointDefinitions[K]["output"]
-  : never;
-
 /** One auto-paginated page of a documented procedure or of a packaged custom one. */
 export type PageResult<K extends ProcedureKey | keyof PackagedCustomEndpointDefinitions> = {
-  items: ExtractItems<OutputForKey<K>>[];
+  items: ExtractItems<ResponseFor<K>>[];
   cursor: string;
 };
 
@@ -125,7 +131,7 @@ type BuiltInEndpointDefinitions = {
   [K in ProcedureKey]: EndpointDefinition<BaseInputFor<K>, ResponseFor<K>>;
 };
 
-type NormalizeCustomEndpointMap<TCustom extends CustomEndpointMap> = {
+type NormalizeCustomEndpointMap<TCustom extends CustomEndpointShape<TCustom>> = {
   [K in keyof TCustom & string]: TCustom[K] extends {
     output: infer Output;
     input: infer Input;
@@ -224,17 +230,17 @@ type DefaultEndpointDefinitions =
 
 type DefaultClientTree = MergeDeep<TreeFromDefinitions<DefaultEndpointDefinitions>>;
 
-export type APIClientWithCustomEndpoints<TCustom extends CustomEndpointMap> =
+export type APIClientWithCustomEndpoints<TCustom extends CustomEndpointShape<TCustom>> =
   MergeDeep<
     TreeFromDefinitions<
       DefaultEndpointDefinitions & NormalizeCustomEndpointMap<TCustom>
     >
   > & {
-    _ce: <TAdditional extends CustomEndpointMap>() => APIClientWithCustomEndpoints<
+    _ce: <TAdditional extends CustomEndpointShape<TAdditional>>() => APIClientWithCustomEndpoints<
       TCustom & TAdditional
     >;
   };
 
 export type APIClient = DefaultClientTree & {
-  _ce: <TCustom extends CustomEndpointMap>() => APIClientWithCustomEndpoints<TCustom>;
+  _ce: <TCustom extends CustomEndpointShape<TCustom>>() => APIClientWithCustomEndpoints<TCustom>;
 };

@@ -79,6 +79,13 @@
 - `npm run openapi` works again. The live spec has `$ref`s relative to a request body's own
   schema, which openapi-typescript cannot resolve; `scripts/generate-openapi.ts` inlines them
   before generating.
+- Helper types:
+  - `InputFor` and `ResponseFor` accept the packaged custom procedures, as `PageResult` does:
+    `ResponseFor<"alliance.getById">`.
+  - `client._ce<T>()` accepts an interface as well as a type alias. Without a type argument it
+    returns the plain client.
+  - `signal` accepts `undefined`, so `{ signal: maybeSignal }` compiles with
+    `exactOptionalPropertyTypes`.
 - Auto-pagination:
   - A crawl ends when the server returns a cursor it was already sent. Without `maxPages`, a
     repeated cursor used to be requested forever.
@@ -105,6 +112,8 @@
 - `convertToTypes` types `region.getById` as one region. The crawler saves the response of
   every region in one file, which came out as a list.
 - The publish workflow fails when the release tag does not name the version in `package.json`.
+- The lockfile has `glob` and `minimatch` versions without their two open advisories. Both are
+  development dependencies only.
 
 ## 0.5.0
 
