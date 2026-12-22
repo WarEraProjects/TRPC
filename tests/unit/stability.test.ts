@@ -205,6 +205,7 @@ test("a JSON error that is not a tRPC answer keeps its status, headers and messa
   const items = [
     { message }, { error: { message } }, { error: { message, code: "LIMITED" } }, { error: { message, code: 429 } },
     { error: message }, { result: false, message }, message,
+    { result: { retryAfter: 60 }, message }, { error: { message, code: 429, data: {} } },
   ];
   for (const body of [...items, ...items.map((item) => [item])]) {
     const client = createAPIClient({
@@ -248,6 +249,15 @@ test("an answer that is not a tRPC answer stays readable on the error", async ()
       return true;
     });
   }
+});
+
+test("a response whose body was already read is passed on without a retry", async () => {
+  const read = new Response("ok");
+  await read.text();
+  const server = countingFetch(() => read);
+
+  assert.equal(await createRetryFetch(server.f, fast)(url, { method: "POST", body: "{}" }), read);
+  assert.equal(server.calls(), 1);
 });
 
 test("a Retry-After given as an HTTP date is honoured", async () => {

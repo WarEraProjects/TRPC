@@ -575,7 +575,8 @@ export function createRetryFetch(origFetch: typeof fetch, retry?: TrpcLikeClient
           attempt < options.maxRetries &&
           !options.retryableStatusCodes.has(response.status) &&
           typeof ReadableStream !== "undefined" &&
-          response.body instanceof ReadableStream
+          response.body instanceof ReadableStream &&
+          !response.bodyUsed
         ) {
           await response.clone().arrayBuffer();
         }
@@ -671,15 +672,18 @@ function createBatchLoggingFetch(
   }) as unknown as typeof fetch;
 }
 
-/** What a tRPC server answers with: a result object, or an error with a numeric code, a message and data. */
-function isTrpcItem(item: unknown) {
+/**
+ * What a tRPC server answers with: an error with a numeric code, a message and its HTTP status, or
+ * a result object. A result never comes with an error status: a batch with both is a 207.
+ */
+function isTrpcItem(item: unknown, ok: boolean) {
   if (!item || typeof item !== "object") return false;
   const { result, error } = item as {
     result?: unknown;
-    error?: { code?: unknown; message?: unknown; data?: unknown } | null;
+    error?: { code?: unknown; message?: unknown; data?: { httpStatus?: unknown } | null } | null;
   };
-  if (!error) return Boolean(result) && typeof result === "object";
-  return typeof error.code === "number" && typeof error.message === "string" && Boolean(error.data);
+  if (!error) return ok && Boolean(result) && typeof result === "object";
+  return typeof error.code === "number" && typeof error.message === "string" && typeof error.data?.httpStatus === "number";
 }
 
 /** The message of a JSON error body that is not a tRPC answer, such as `{"error":"..."}`. */
@@ -728,7 +732,7 @@ function createJsonErrorFetch(origFetch: typeof fetch): typeof fetch {
       // Not JSON: there is no answer and no message to read.
     }
     const items = Array.isArray(answer) ? answer : [answer];
-    if (items.length > 0 && items.every(isTrpcItem)) return response;
+    if (items.length > 0 && items.every((item) => isTrpcItem(item, response.ok))) return response;
 
     await response.body?.cancel().catch(() => undefined);
     // The base is only used for a relative `url` option, which a browser resolves itself.
