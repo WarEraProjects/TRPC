@@ -3,6 +3,11 @@
 ## Unreleased
 
 ### Breaking changes
+- Without the `rateLimit` option requests are no longer always `60000 / limit` ms apart. While
+  more than half of the requests in the server's window are left they start 50 ms apart, and the
+  rest is spread over the remaining time. Short jobs finish much sooner: 12 pages one after
+  another without a key took 1 to 2 seconds instead of 7 against the live API. An explicit
+  `rateLimit` keeps its fixed spacing (#28).
 - Removed `sanction.getPaginated`, which the API no longer serves, together with its types
   `Sanction`, `SanctionData`, `SanctionDestroyedItem`, `SanctionType`,
   `SanctionGetPaginatedInput`, `SanctionGetPaginatedResponse` and `SanctionCustomEndpoints`.

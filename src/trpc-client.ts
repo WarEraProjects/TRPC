@@ -280,6 +280,9 @@ function getServerRateLimit(response: Response): number | null {
   return (limit * 60) / windowSeconds;
 }
 
+// 20 starts a second. 20 ms apart was hardly quicker in simulation and had twice as many requests in flight.
+const FAST_SPACING_MS = 50;
+
 /**
  * Space request starts `60000 / rateLimit` ms apart. Requests do not wait for the
  * previous response, so a slow or stalled request does not hold back the queue.
@@ -288,6 +291,12 @@ function getServerRateLimit(response: Response): number | null {
  * or the server answers 429, the queue holds until `ratelimit-reset`. With
  * `followServer` the spacing also follows the server's limit, so a key with a higher
  * limit than `rateLimit` gets its full rate after the first response.
+ *
+ * With `followServer` the queue also uses the requests left in the window a response reports.
+ * While more than half of them are left, requests start at most 50 ms apart. After that the
+ * rest is spread evenly until the window ends, but at most twice the usual spacing apart:
+ * when another client has used up most of the window, a single call must not wait for its
+ * share. With nothing left the queue waits.
  *
  * A request whose signal aborts while it waits leaves the queue at once.
  *
@@ -309,6 +318,10 @@ export function createRateLimitedFetch(origFetch?: typeof fetch, rateLimit = 100
   let timer: ReturnType<typeof setTimeout> | undefined;
   let lastTime = -Infinity;
   let pausedUntil = 0;
+  // The window the server last reported: when it ends, its size and how many requests are left.
+  let windowEnd = -Infinity;
+  let windowLimit = 0;
+  let left = 0;
 
   const observe = (response: Response) => {
     if (followServer) {
@@ -316,17 +329,39 @@ export function createRateLimitedFetch(origFetch?: typeof fetch, rateLimit = 100
       if (serverRateLimit !== null) delayMs = rateLimitDelayMs(serverRateLimit);
     }
     const remaining = Number(response.headers.get("ratelimit-remaining") ?? NaN);
-    const resetMs = response.status === 429
-      ? getServerRetryDelayMs(response)
-      : Number(response.headers.get("ratelimit-reset") ?? NaN) * 1000;
+    const windowMs = Number(response.headers.get("ratelimit-reset") ?? NaN) * 1000;
+    const resetMs = response.status === 429 ? getServerRetryDelayMs(response) : windowMs;
     if ((response.status === 429 || remaining <= 0) && resetMs !== null && Number.isFinite(resetMs)) {
       pausedUntil = Math.max(pausedUntil, performance.now() + resetMs);
+    }
+    if (followServer && remaining >= 0 && windowMs > 0 && Number.isFinite(windowMs)) {
+      const now = performance.now();
+      // Answers arrive out of order: within a window the lower count and the earlier end are the right ones.
+      const known = now < windowEnd;
+      left = known ? Math.min(left, remaining) : remaining;
+      windowEnd = known ? Math.min(windowEnd, now + windowMs) : now + windowMs;
+      windowLimit = Number(response.headers.get("ratelimit-limit") ?? NaN);
+      // The next start may be waiting for the longer spacing that was right before.
+      clearTimeout(timer);
+      timer = undefined;
+      schedule();
     }
     return response;
   };
 
   // A monotonic clock: with Date.now(), a system clock set back by an hour stops the queue for an hour.
-  const nextWait = () => Math.max(0, delayMs - (performance.now() - lastTime), pausedUntil - performance.now());
+  const nextWait = () => {
+    const now = performance.now();
+    let gap = delayMs;
+    if (now < windowEnd) {
+      // Nothing left. Dividing by it below would give an infinite wait, which Node cuts to 1 ms.
+      if (left <= 0) return Math.max(windowEnd, pausedUntil) - now;
+      gap = left > windowLimit / 2
+        ? Math.min(delayMs, FAST_SPACING_MS)
+        : Math.min(2 * delayMs, (windowEnd - now) / left);
+    }
+    return Math.max(0, gap - (now - lastTime), pausedUntil - now);
+  };
 
   const dispatch = () => {
     timer = undefined;
@@ -336,6 +371,7 @@ export function createRateLimitedFetch(origFetch?: typeof fetch, rateLimit = 100
     if (!item) return;
     if (item.onAbort) item.signal?.removeEventListener("abort", item.onAbort);
     lastTime = performance.now();
+    left--;
     // A fetch that throws synchronously rejects this item instead of escaping the queue.
     // cast to any to satisfy overloads on fetch implementations
     Promise.resolve()
