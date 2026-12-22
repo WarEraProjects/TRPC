@@ -9,6 +9,11 @@ function packageClientTypeChecks(value: typeof client, apiClient: APIClient) {
   const typed: APIClient = apiClient;
   // @ts-expect-error userId is a string
   value.user.getUserLite({ userId: 123 });
+  // @ts-expect-error "user" is an API group, a client of that name would hide it
+  initAPIClient({}, "user", false);
+  // @ts-expect-error await reads "then"
+  initAPIClient({}, "then", false);
+  initAPIClient({}, "main" as string, false);
   return typed;
 }
 void packageClientTypeChecks;
@@ -18,6 +23,28 @@ function response(value: unknown) {
     headers: { "content-type": "application/json" },
   });
 }
+
+// First in this file: it needs the default client not to exist yet.
+test("printing or serializing the shared client sends no request", async () => {
+  const oldFetch = globalThis.fetch;
+  let requests = 0;
+  globalThis.fetch = (async () => {
+    requests++;
+    return response(null);
+  }) as typeof fetch;
+
+  try {
+    assert.equal(JSON.stringify(client), "{}");
+    assert.equal(`${client}`, "[object Object]");
+    assert.equal(JSON.stringify({ group: client.user }), "{}");
+    assert.match(`${client.user.getUserLite}`, /function/);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    assert.equal(requests, 0);
+    assert.deepEqual(Object.keys(client), []);
+  } finally {
+    globalThis.fetch = oldFetch;
+  }
+});
 
 test("the default package client lazily reads WARERA_API_KEY", async () => {
   const env = (globalThis as typeof globalThis & { process: { env: Record<string, string | undefined> } }).process.env;

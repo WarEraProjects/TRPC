@@ -7,6 +7,10 @@ const registeredClients = new Map<string, APIClient>();
 const clientNames = new Map<string, string>();
 let defaultClientId = `short:${DEFAULT_CLIENT_KEY}`;
 
+// The runtime reads these to await, serialize or print a value, so they never name a procedure.
+type RuntimeProperty = "then" | "toJSON" | "toString" | "valueOf";
+const RUNTIME_PROPERTIES: ReadonlySet<string> = new Set<RuntimeProperty>(["then", "toJSON", "toString", "valueOf"]);
+
 function keyParts(key: string): { id: string; name: string } {
   if (key.length <= 20) return { id: `short:${key}`, name: key };
 
@@ -28,13 +32,17 @@ function defaultOptions(): TrpcLikeClientOptions {
   return apiKey ? { apiKey } : {};
 }
 
-/** Register and return a reusable client. The first options for a key win. */
-export function initAPIClient(
+/**
+ * Register and return a reusable client. The first options for a key win.
+ * A key that is also an API group, such as `"user"`, is a type error: `client.user` would be that
+ * client and no longer the default client's group.
+ */
+export function initAPIClient<Key extends string>(
   options?: TrpcLikeClientOptions,
-  key = DEFAULT_CLIENT_KEY,
+  key?: Key extends keyof APIClient | RuntimeProperty ? never : Key,
   isDefault = true
 ): APIClient {
-  const { id, name } = keyParts(key);
+  const { id, name } = keyParts(key ?? DEFAULT_CLIENT_KEY);
   const existingName = clientNames.get(name);
   if (existingName && existingName !== id) {
     throw new Error(`Client key collides with another registered client: ${name}`);
@@ -58,8 +66,8 @@ function getDefaultClient(): APIClient {
 
 function createLazyDefaultClient(parts: string[] = []): any {
   return new Proxy(() => {}, {
-    get(_target, prop) {
-      if (typeof prop !== "string" || prop === "then") return undefined;
+    get(target, prop) {
+      if (typeof prop !== "string" || RUNTIME_PROPERTIES.has(prop)) return Reflect.get(target, prop);
       return createLazyDefaultClient([...parts, prop]);
     },
     apply(_target, thisArg, args) {
@@ -80,8 +88,8 @@ type PackageAPIClient = APIClient & Record<string, APIClient>;
 
 /** Default API procedures plus named clients registered with `initAPIClient`. */
 export const client = new Proxy({} as PackageAPIClient, {
-  get(_target, prop) {
-    if (typeof prop !== "string") return undefined;
+  get(target, prop) {
+    if (typeof prop !== "string" || RUNTIME_PROPERTIES.has(prop)) return Reflect.get(target, prop);
     if (prop === "default") return getDefaultClientProxy();
 
     const parts = keyParts(prop);
@@ -89,7 +97,6 @@ export const client = new Proxy({} as PackageAPIClient, {
       ? clientNames.get(parts.name) === parts.id ? parts.id : undefined
       : clientNames.get(prop);
     if (namedId) return registeredClients.get(namedId);
-    if (prop === "then") return undefined;
     return (getDefaultClientProxy() as any)[prop];
   },
   ownKeys() {

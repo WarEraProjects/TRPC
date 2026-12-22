@@ -86,8 +86,9 @@ const user = await client.main.user.getUserLite({ userId: "user-id" });
 ```
 
 Calling `initAPIClient(options, key, true)` makes that named client the default. `client.default`
-always accesses the current default explicitly. Keys longer than 20 characters are stored under a
-short hash; this is only a compact registry name, not secret storage.
+always accesses the current default explicitly. A name that is also an API group, such as `user`,
+is a type error, because `client.user` belongs to the default client. Keys longer than 20
+characters are stored under a short hash; this is only a compact registry name, not secret storage.
 
 ### Rate limit
 The API allows 100 requests per minute without a key and 500 with one (measured in November 2026).
