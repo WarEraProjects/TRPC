@@ -6,6 +6,8 @@ const DEFAULT_CLIENT_KEY = "default";
 const registeredClients = new Map<string, APIClient>();
 const clientNames = new Map<string, string>();
 let defaultClientId = `short:${DEFAULT_CLIENT_KEY}`;
+// What a call uses while no default is registered. Kept apart, so `initAPIClient` can still register one.
+let automaticClient: APIClient | undefined;
 
 // The runtime reads these to await, serialize or print a value, so they never name a procedure.
 type RuntimeProperty = "then" | "toJSON" | "toString" | "valueOf";
@@ -33,8 +35,8 @@ function defaultOptions(): TrpcLikeClientOptions {
 }
 
 /**
- * Register and return a reusable client. The first options for a key win, also those of a default
- * that a call created before, so register before the first call.
+ * Register and return a reusable client. The first options for a key win. Without options it reads
+ * `WARERA_API_KEY`, as the default client does when none is registered.
  * A key that is also an API group, such as `"user"`, is a type error: `client.user` would be that
  * client and no longer the default client's group.
  */
@@ -51,7 +53,7 @@ export function initAPIClient<Key extends string>(
 
   let apiClient = registeredClients.get(id);
   if (!apiClient) {
-    apiClient = createAPIClient(options);
+    apiClient = createAPIClient(options ?? defaultOptions());
     registeredClients.set(id, apiClient);
     clientNames.set(name, id);
   }
@@ -60,9 +62,7 @@ export function initAPIClient<Key extends string>(
 }
 
 function getDefaultClient(): APIClient {
-  const current = registeredClients.get(defaultClientId);
-  if (current) return current;
-  return initAPIClient(defaultOptions(), DEFAULT_CLIENT_KEY, true);
+  return registeredClients.get(defaultClientId) ?? (automaticClient ??= createAPIClient(defaultOptions()));
 }
 
 function createLazyDefaultClient(parts: string[] = []): any {

@@ -79,11 +79,14 @@ main().catch((err) => {
 ```
 
 ### Package-managed clients
+This is optional: `createAPIClient` works on its own, as above. It saves an app with several modules
+from passing a client around, and all of them share one rate limit queue.
+
 Use `initAPIClient` to register a client once and import the shared `client` proxy. The first
 registration for a key wins; pass `false` as the third argument for a named client that should
 not replace the default. Without a registered default, the proxy waits until a default procedure
-is called, then lazily reads `process.env.WARERA_API_KEY` in Node.js when available. That client
-stays, so call `initAPIClient` before the first procedure: options given for it later are ignored.
+is called, then lazily reads `process.env.WARERA_API_KEY` in Node.js when available. With the key
+there, no `initAPIClient` is needed. A default registered later takes over from then on.
 
 ```ts
 import { client, initAPIClient } from "@wareraprojects/api";

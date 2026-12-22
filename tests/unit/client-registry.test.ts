@@ -101,6 +101,47 @@ test("long client keys are hashed for storage and still resolve by their origina
   assert.ok(!Object.keys(client).includes(key));
 });
 
+test("a default registered after the first call takes over", async () => {
+  // The tests above called procedures before any default was registered.
+  const takenBefore = client.gameStat;
+  let sentApiKey: string | null = null;
+  const apiClient = initAPIClient({
+    apiKey: "late-key",
+    rateLimit: 60000,
+    retry: false,
+    fetch: (async (_url, init) => {
+      sentApiKey = new Headers(init?.headers).get("x-api-key");
+      return response("late");
+    }) as typeof fetch,
+  });
+
+  assert.strictEqual(client.default, apiClient);
+  assert.equal(await client.gameStat.getPpMoneyValue(), "late");
+  assert.equal(await takenBefore.getPpMoneyValue(), "late");
+  assert.equal(sentApiKey, "late-key");
+});
+
+test("a client registered without options reads WARERA_API_KEY", async () => {
+  const env = (globalThis as typeof globalThis & { process: { env: Record<string, string | undefined> } }).process.env;
+  const oldApiKey = env.WARERA_API_KEY;
+  const oldFetch = globalThis.fetch;
+  let sentApiKey: string | null = null;
+  globalThis.fetch = (async (_url, init) => {
+    sentApiKey = new Headers(init?.headers).get("x-api-key");
+    return response(0.09);
+  }) as typeof fetch;
+
+  try {
+    env.WARERA_API_KEY = "from-env";
+    await initAPIClient(undefined, "fromEnv", false).gameStat.getPpMoneyValue();
+    assert.equal(sentApiKey, "from-env");
+  } finally {
+    globalThis.fetch = oldFetch;
+    if (oldApiKey === undefined) delete env.WARERA_API_KEY;
+    else env.WARERA_API_KEY = oldApiKey;
+  }
+});
+
 test("a named client can be selected as the default", async () => {
   let sentApiKey: string | null = null;
   const apiClient = initAPIClient({

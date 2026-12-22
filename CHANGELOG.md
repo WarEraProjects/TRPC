@@ -50,7 +50,8 @@
 ### Added
 - `initAPIClient` and the package-managed `client` proxy register reusable default and named
   clients. Long registry keys are stored as compact hashes, and the lazy Node.js default reads
-  `WARERA_API_KEY` on the first default procedure call when available.
+  `WARERA_API_KEY` on the first default procedure call when available, until `initAPIClient`
+  registers a default.
 - `ranking.getRankingPage` pages through a whole ranking by cursor, also with `autoPaginate`,
   and can keep the players of one country or MU. Its `limit` runs from 1 to 50 (20 without
   it). `ranking.getRankingAround` returns one entry with its neighbours. New types:
