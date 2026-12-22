@@ -134,7 +134,7 @@
     best rank first, and `direction` changed nothing on the four lists that take it.
 - `npm run check:procedures` without an API key no longer reports the `work.*` procedures,
   which need a key, as needing a player session. It sends POST now, as the client does;
-  `--also` therefore only takes names that read.
+  the names given with `--also` still go over GET, where the server refuses a mutation.
 
 ### Internal
 - The integration tests no longer need `WARERA_MU_ID`. When the test user is in no MU, as `Dog`

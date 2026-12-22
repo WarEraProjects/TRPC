@@ -5,9 +5,7 @@
  *
  * Each procedure is called once with `{}` (or no input for void-input procedures);
  * the calls go out as batches of 50, so a full run costs one request of the rate limit
- * per 50 procedures. The batches are POST requests, like the client's own. Unlike over GET, tRPC
- * would run a mutation sent this way, so `--also` only takes names that read: `get...`,
- * `search...`, `list...` and `fetch...`.
+ * per 50 procedures. The batches are POST requests, like the client's own.
  * The answer tells whether the procedure still exists and whether an API key is
  * enough to use it. A procedure that now wants a player session is no longer usable
  * under the WarEra Terms (section 9.6), see "Terms of use" in the README.
@@ -17,8 +15,9 @@
  * `WARERA_API_KEY` to find the procedures that need a session.
  *
  * The script also compares the SDK with the paths in the API's openapi.json.
- * `--also a.b,c.d` probes further procedures the same way, for example candidates
- * from your own list, without counting them as SDK findings.
+ * `--also a.b,c.d` probes further procedures, for example candidates from your own list, without
+ * counting them as SDK findings. They go over GET: a name does not tell whether a procedure only
+ * reads, and the server refuses a mutation over GET but would run it over POST.
  *
  * It exits with 1 when a procedure is gone, needs a session, or the documented
  * set differs from the SDK, so it can run on a schedule.
@@ -63,18 +62,19 @@ function classify(item: any): { status: Status; detail: string } {
   return { status: "other", detail: `exists, ${code} ${short}` };
 }
 
-async function probe(procedures: string[]) {
+async function probe(procedures: string[], method: "GET" | "POST") {
   const results = new Map<string, { status: Status; detail: string }>();
   for (let start = 0; start < procedures.length; start += BATCH) {
     const chunk = procedures.slice(start, start + BATCH);
     const input = Object.fromEntries(
       chunk.map((name, index) => [index, VOID_INPUT_PROCEDURES.has(name) ? undefined : {}])
     );
-    const response = await fetch(`${apiUrl}/${chunk.join(",")}?batch=1`, {
-      method: "POST",
-      headers: { "content-type": "application/json", ...(apiKey ? { "x-api-key": apiKey } : {}) },
-      body: JSON.stringify(input),
-    });
+    const url = `${apiUrl}/${chunk.join(",")}?batch=1`;
+    const body = JSON.stringify(input);
+    const headers: Record<string, string> = apiKey ? { "x-api-key": apiKey } : {};
+    const response = method === "POST"
+      ? await fetch(url, { method, headers: { ...headers, "content-type": "application/json" }, body })
+      : await fetch(`${url}&input=${encodeURIComponent(body)}`, { headers });
     const items = await response.json();
     if (!Array.isArray(items) || items.length !== chunk.length) {
       throw new Error(`Unexpected answer (HTTP ${response.status}): ${JSON.stringify(items).slice(0, 200)}`);
@@ -96,10 +96,8 @@ async function main() {
 
   const alsoIndex = process.argv.indexOf("--also");
   const also = alsoIndex === -1 ? [] : (process.argv[alsoIndex + 1] ?? "").split(",").filter((name) => name && !procedures.includes(name));
-  const notReads = also.filter((name) => !/^\w+\.(get|search|list|fetch)[A-Z]\w*$/.test(name));
-  if (notReads.length) throw new Error(`--also only takes names that read, not ${notReads.join(", ")}`);
 
-  const results = await probe([...procedures, ...also]);
+  const results = new Map([...await probe(procedures, "POST"), ...await probe(also, "GET")]);
   const width = Math.max(...procedures.map((name) => name.length));
   console.log(`${procedures.length} procedures (${documented.length} documented, ${custom.length} custom), ${apiKey ? "with" : "without"} API key\n`);
   for (const name of procedures) {
