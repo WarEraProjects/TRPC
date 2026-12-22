@@ -1,8 +1,9 @@
 import { integrationTest, assert, isObject, client } from "./helpers/context";
 
 integrationTest("war.getById", async () => {
-  const battles = await client.battle.getBattles({ limit: 1 });
-  const warId = battles.items?.[0]?.war;
+  // Tournament battles have no war.
+  const battles = await client.battle.getBattles({ limit: 100 });
+  const warId = battles.items.find((battle) => battle.war)?.war;
   assert(typeof warId === "string", "expected a battle with a war id");
   const value = await client.war.getById({ warId });
 

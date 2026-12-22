@@ -3,7 +3,8 @@ export type ElectionType =
 	| "congress"
 	| "partyPrimary"
 	| "partyLeader"
-	| "partyCouncil";
+	| "partyCouncil"
+	| "congressList";
 
 /** The server requires `countryId` or `partyId` (both may be given). */
 export type ElectionGetElectionsInput = (
@@ -23,6 +24,17 @@ export type ElectionCandidate = {
 	isElected?: boolean;
 };
 
+/** One party's list in a `congressList` election. */
+export type ElectionPartyList = {
+	party: string;
+	registeredAt: string;
+	/** A user id. */
+	registeredBy: string;
+	article?: string;
+	members: string[];
+	seats: number;
+};
+
 export type ElectionListItem = {
 	_id: string;
 	country: string;
@@ -30,6 +42,8 @@ export type ElectionListItem = {
 	isActive: boolean;
 	type: ElectionType | (string & {});
 	candidates: ElectionCandidate[];
+	/** Set on `congressList` elections; empty or absent on the other types read on 2026-12-22. */
+	lists?: ElectionPartyList[];
 	votesStartAt: string;
 	votesEndAt: string;
 	votesCount: number;

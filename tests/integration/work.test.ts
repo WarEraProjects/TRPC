@@ -46,10 +46,10 @@ integrationTest("work.getLastByEmployee", async () => {
 
 integrationTest("work.getStatsByEmployee", async () => {
   const { employeeId } = await getEmployeeSample();
-  const value = await client.work.getStatsByEmployee({ employeeId, days: 60 });
+  const value = await client.work.getStatsByEmployee({ employeeId, days: 90 });
 
-  // One row per day from 60 days ago through today.
-  assert(Array.isArray(value) && value.length <= 61, "expected at most 61 days");
+  // One row per day from the first one with work in the last 90 days through today.
+  assert(Array.isArray(value) && value.length <= 91, "expected at most 91 days");
   for (const [index, day] of value.entries()) {
     assert(/^\d{4}-\d{2}-\d{2}$/.test(day.dailyDate), "expected dailyDate as YYYY-MM-DD");
     assert(typeof day.total === "number" && typeof day.wage === "number" && typeof day.employeeProd === "number", "expected total, wage and employeeProd");
@@ -58,6 +58,6 @@ integrationTest("work.getStatsByEmployee", async () => {
 
   const unknown = await client.work.getStatsByEmployee({ employeeId: "000000000000000000000000" });
   assert(Array.isArray(unknown) && unknown.length === 0, "expected no days for an unknown employee");
-  const tooLong = await client.work.getStatsByEmployee({ employeeId, days: 61 }).then(() => null, (error: Error) => error.message);
-  assert(tooLong?.includes("less than or equal to 60"), "expected more than 60 days to be rejected");
+  const tooLong = await client.work.getStatsByEmployee({ employeeId, days: 91 }).then(() => null, (error: Error) => error.message);
+  assert(tooLong?.includes("less than or equal to 90"), "expected more than 90 days to be rejected");
 }, [], { premium: true });

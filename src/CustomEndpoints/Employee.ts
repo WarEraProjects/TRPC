@@ -50,6 +50,13 @@ export type EmployeeTrainingOutcome = {
 	gained?: EmployeeGainedTrait[];
 	/** Trait codes. */
 	lost?: string[];
+	boost?: boolean;
+	chance?: number;
+	age?: number;
+	contractUntil?: string;
+	missed?: boolean;
+	moved?: { from: EmployeeStatName; to: EmployeeStatName; points: number };
+	coworker?: { id: string; name: string; stat: EmployeeStatName; gain: number };
 };
 
 /** One picked training card; which fields appear depends on the card. */
@@ -61,6 +68,9 @@ export type EmployeeTrainingHistoryEntry = {
 	trait?: string;
 	traitTo?: string;
 	traitTo2?: string;
+	coworker?: string;
+	coworkerName?: string;
+	to?: EmployeeStatName;
 	outcome: EmployeeTrainingOutcome;
 	pickedAt: string;
 };
@@ -184,6 +194,12 @@ export type Employee = {
 	trainingHistory: EmployeeTrainingHistoryEntry[];
 	trainerSessionsUsed?: number;
 	trainerSessionsUsedAt?: string;
+	recruiterScoutsUsed?: number;
+	recruiterScoutsUsedAt?: string;
+	studyBuddyGain?: number;
+	trainingBoost?: boolean;
+	healthKickYears?: number;
+	contractUntil?: string;
 	/** Keyed by item code. */
 	specializations?: Record<string, number>;
 	/** A UTC day, `YYYY-MM-DD`. */

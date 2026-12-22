@@ -1,5 +1,7 @@
 /** `employeeEvent.*` needs an API key: without one the server answers 401 "API token required". */
 
+import type { EmployeeStats } from "./Employee";
+
 export type EmployeeEventGetHistoryInput = {
 	/** One of the API key owner's employees; another owner's employee returned an empty list in one check. */
 	employeeId: string;
@@ -19,9 +21,12 @@ export type EmployeeEventCastMember = {
 };
 
 export type EmployeeEventCost = {
-	/** `money` or `energy` in the live samples. */
+	/** `money`, `energy` or `item` in the live samples. */
 	type: string;
-	amount: number;
+	/** Absent on an `item` cost, which has `itemCode` and `quantity` instead. */
+	amount?: number;
+	itemCode?: string;
+	quantity?: number;
 };
 
 /** One term of an option's success chance. */
@@ -46,11 +51,40 @@ export type EmployeeEventOption = {
 
 export type EmployeeEventAppliedEffect = {
 	type: string;
-	employee: string;
+	/** Absent on a `money` and a `schedule` effect. */
+	employee?: string;
 	delta?: number;
 	stat?: string;
 	until?: string;
 	value?: number;
+	/** `"full"` can stand in for the number on a `toolDurability` effect. */
+	amount?: number | "full";
+	/** On a `schedule` effect, with `activateAt`. */
+	code?: string;
+	activateAt?: string;
+	/** On a `gainTrait` effect. */
+	trait?: string;
+};
+
+/** An employee as an event found or left them. */
+export type EmployeeEventImpactState = {
+	production: number;
+	wage: number;
+	itemCode: string;
+	stats: EmployeeStats;
+	happiness: number;
+	productionBonus: number;
+	potential: number;
+	potentialMax: number;
+	tool?: { code: string; state: number; maxState: number };
+};
+
+export type EmployeeEventImpact = {
+	employee: string;
+	name: string;
+	nationality: string;
+	before: EmployeeEventImpactState;
+	after: EmployeeEventImpactState;
 };
 
 export type EmployeeEventOutcome = {
@@ -62,6 +96,8 @@ export type EmployeeEventOutcome = {
 	/** Absent when the picked option has no roll. */
 	roll?: number;
 	applied: EmployeeEventAppliedEffect[];
+	/** On 19 of 29 outcomes read on 2026-12-22. */
+	impact?: EmployeeEventImpact[];
 };
 
 export type EmployeeEvent = {
@@ -78,6 +114,9 @@ export type EmployeeEvent = {
 	options: EmployeeEventOption[];
 	/** Index into `options`. */
 	defaultOption: number;
+	/** On 5 of 30 events read on 2026-12-22, as was `chainParent`. */
+	activateAt?: string;
+	chainParent?: string;
 	expiresAt: string;
 	/** Set once the event is resolved. */
 	resolvedAt?: string;
@@ -95,7 +134,7 @@ export type EmployeeEventCustomEndpoints = {
 	"employeeEvent.getMine": { output: EmployeeEvent[] };
 	/** How many events wait for the API key owner. */
 	"employeeEvent.getPendingCount": { output: number };
-	/** Newest first. */
+	/** Resolved events, the last one resolved first. */
 	"employeeEvent.getHistory": {
 		input: EmployeeEventGetHistoryInput;
 		output: EmployeeEvent[];

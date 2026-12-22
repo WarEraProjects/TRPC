@@ -70,6 +70,7 @@ export type MapCountryProperties = {
 };
 
 export type MapRegionsMeshProperties = {
+	countryId: string;
 	scheme: string;
 	mapAccent: string;
 	allianceScheme?: string;
@@ -162,7 +163,48 @@ export type MapGetMapDataResponse = {
 	updatedAt: string;
 };
 
+/** A region of `map.getRegionState`: its properties and label from `map.getMapData`, without geometry. */
+export type MapRegionState = {
+	regionId: string;
+	props: Omit<
+		MapRegionProperties,
+		"regionId" | "regionCode" | "initialCountryId" | "position" | "neighbors" | "biome" | "climate"
+	>;
+	label: Omit<MapRegionLabelProperties, "regionId" | "position" | "climate" | "biome" | "depositTimeRemaining">;
+};
+
+export type MapGetRegionStateResponse = {
+	version: number;
+	shapesVersion: string;
+	countryShapesVersion: string;
+	regions: MapRegionState[];
+	attackLines: MapAttackLine[];
+};
+
+export type MapCountryRelations = {
+	allianceId?: string;
+	enemy?: string;
+	warsWith?: string[];
+};
+
+export type MapGetCountryShapesResponse = {
+	version: string;
+	shapesVersion: string;
+	objects: Pick<MapObjects, "countries" | "countryLabels">;
+	innerCountries: MapTopology<MapInnerCountriesObjects>;
+	/** Keyed by country id. */
+	relations: Record<string, MapCountryRelations>;
+};
+
 export type MapCustomEndpoints = {
 	/** Answers without an API key. */
 	"map.getMapData": { output: MapGetMapDataResponse };
+	/** Every region's state and label, without geometry. Answers without an API key. */
+	"map.getRegionState": { output: MapGetRegionStateResponse };
+	/**
+	 * The arcs that `objects.countries` refers to are not part of the answer, so it cannot be
+	 * drawn alone, while `innerCountries` is a complete topology. `map.getMapData` still returns
+	 * everything. Answers without an API key.
+	 */
+	"map.getCountryShapes": { output: MapGetCountryShapesResponse };
 };

@@ -22,6 +22,25 @@
   (replaced by `publishPaperCost`, `publishCostMultiplier` and `publishCostWindowHours`),
   `region.freeTravelHomeCooldownHours` and `mapTravel.travelHomeEnabled`.
 - `EmployeeEventModifier.delta` is optional: an `"away"` modifier has none.
+- Response types follow the live responses of 2026-12-22:
+  - Tournament battles have no `war`, no `country` on their sides and no `region` on the
+    defender, so `war`, `country` and `region` are optional on the battle and round types.
+    The side types are shared with a region's `activeBattle`.
+  - `roundsHistory` (`battle.getById`, `battle.getBattles`) and `roundHistory`
+    (`battle.getLiveBattleData`) hold `BattleRoundHistoryItem` objects, not ids.
+  - `leveling.prestige` and the game config's `user.prestige` are gone, and
+    `GameConfigUserPrestige` is deprecated. `leveling.prestigeLevel` and
+    `rankings.userReferrals` are optional.
+  - `BattleLootPoolItem.item` is a `BattleLootItem`: loot can be armour, which has no `attack`,
+    `criticalChance` or `lastAcquisitionAt`.
+  - `Giveaway` lost `participants`, `createdAt`, `updatedAt` and `__v` and has
+    `participantsCount`.
+  - Now optional, because the server leaves them out: an employee event's
+    `applied[].employee` and `costs[].amount`, a region's `currentPopulation`, a company's
+    `freeMoves` and `movedUpAt`, an MU's `rankings` and a sponsorship's `live`.
+  - `ElectionType` includes `"congressList"`.
+  - New fields that every response had are required, so objects built by hand, such as test
+    fixtures, need them. "Added" below lists the new fields.
 
 ### Added
 - `ranking.getRankingPage` pages through a whole ranking by cursor, also with `autoPaginate`,
@@ -34,7 +53,7 @@
 - The doc comments of the documented inputs state the numeric bounds and the maximum length
   the spec declares, for example `limit` "From 1 to 100." on the paginated lists.
   openapi-typescript drops them, so `npm run openapi` now writes `minimum`, `maximum`, their
-  exclusive forms and `maxLength` into each description. All fourteen bounded fields carry
+  exclusive forms and `maxLength` into each description. All fifteen bounded fields carry
   their bound.
 - `work.getLastByEmployee` (an employee's latest shifts) and `work.getStatsByEmployee` (its
   work per day, one row for each day through today). Both need an API key and answer for any owner's employee. New types:
@@ -70,6 +89,27 @@
 
   `muSponsorship.getActiveByCountryPaginated`, `stateArmyExpense.getLedger` and
   `subGiftDrop.getEntrants` support `autoPaginate`.
+- `map.getRegionState` (the state and label of every region), `map.getCountryShapes` and
+  `seasonalEvent.getOpen`. All three are public and take no input.
+- `user.getUserById` types `dates`, `rankings` and `stats` like the public profile instead of as
+  loose records. `stats` also has the fields only this procedure returns, among them `wealth`
+  and the cases opened (`UserStatsDetails`).
+- Response fields the types lacked, found by comparing live responses with their types on
+  2026-12-22:
+  - battles and rounds: `tournament`, `tournamentRoundNumber`, `tournamentTeam`,
+    `moneyPoolTotal`, `aboutToEndNotifiedAt`, `muType` on last hits and `lootItem` on rankings
+  - users: `mastery` on the computed skills, `masteryCompensationXp`, `masteryMigratedAt`,
+    `preferences.skinSfx` and `muTypeLock`
+  - employees: recruiting, study, training and contract fields; employee events:
+    `activateAt`, `chainParent`, `outcome.impact` and more on applied effects and costs
+  - `titleLower` on articles, `nameLower` on alliances, parties and MUs
+  - elections: `lists`; wars: `lastBattleOpenedAt`; ended sponsorships: `endedAt` and
+    `endReason`; auctions: `bookedOnSettle`; work: `profit` and `ppValue`
+  - `map.getMapData`: `countryId` on the region meshes
+  - game config: the `christmas2026` badge, `rewardPp` and `legacyReward` on badges,
+    `items.toolScraps` and the document's own fields
+- `mu.getManyPaginated` documents that `search` takes at most 50 characters, and the
+  `work.getStats...` procedures that `days` goes up to 90 (60 before).
 - The response crawler (`npm run allEndpoints`) also fetches `ranking.getRankingPage` and
   `ranking.getRankingAround`.
 
@@ -92,6 +132,9 @@
     `PageResult<"giveaway.getManyPaginated">`.
   - The guide: `page.cursor` is `""` only when the list ended, `ranking.getRankingPage` runs
     best rank first, and `direction` changed nothing on the four lists that take it.
+- `npm run check:procedures` without an API key no longer reports the `work.*` procedures,
+  which need a key, as needing a player session. It sends POST now, as the client does;
+  `--also` therefore only takes names that read.
 
 ### Internal
 - The integration tests no longer need `WARERA_MU_ID`. When the test user is in no MU, as `Dog`

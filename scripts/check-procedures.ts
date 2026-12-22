@@ -5,12 +5,16 @@
  *
  * Each procedure is called once with `{}` (or no input for void-input procedures);
  * the calls go out as batches of 50, so a full run costs one request of the rate limit
- * per 50 procedures. The batches are GET requests: the API also accepts POST for queries,
- * so a POST to a name given with `--also` could run a mutation, and tRPC refuses a
- * mutation over GET.
+ * per 50 procedures. The batches are POST requests, like the client's own. Unlike over GET, tRPC
+ * would run a mutation sent this way, so `--also` only takes names that read: `get...`,
+ * `search...`, `list...` and `fetch...`.
  * The answer tells whether the procedure still exists and whether an API key is
  * enough to use it. A procedure that now wants a player session is no longer usable
  * under the WarEra Terms (section 9.6), see "Terms of use" in the README.
+ *
+ * Without an API key a key-only procedure cannot be told apart from a session-only one, since
+ * both can answer a plain "Unauthorized": any such answer is reported as "needs key". Set
+ * `WARERA_API_KEY` to find the procedures that need a session.
  *
  * The script also compares the SDK with the paths in the API's openapi.json.
  * `--also a.b,c.d` probes further procedures the same way, for example candidates
@@ -54,11 +58,7 @@ function classify(item: any): { status: Status; detail: string } {
   if (code === "BAD_REQUEST") return { status: "input rejected", detail: "exists, {} is not a valid input" };
   if (code === "FORBIDDEN" && message === "Premium required") return { status: "premium", detail: short };
   if (code === "FORBIDDEN" && message === "API tokens cannot access this endpoint") return { status: "needs session", detail: short };
-  if (code === "UNAUTHORIZED") {
-    return message === "API token required" && !apiKey
-      ? { status: "needs key", detail: short }
-      : { status: "needs session", detail: short };
-  }
+  if (code === "UNAUTHORIZED") return { status: apiKey ? "needs session" : "needs key", detail: short };
   // The procedure answered, so it exists; `{}` just made it fail in another way.
   return { status: "other", detail: `exists, ${code} ${short}` };
 }
@@ -70,9 +70,11 @@ async function probe(procedures: string[]) {
     const input = Object.fromEntries(
       chunk.map((name, index) => [index, VOID_INPUT_PROCEDURES.has(name) ? undefined : {}])
     );
-    const url = `${apiUrl}/${chunk.join(",")}?batch=1&input=${encodeURIComponent(JSON.stringify(input))}`;
-    const headers: Record<string, string> = apiKey ? { "x-api-key": apiKey } : {};
-    const response = await fetch(url, { headers });
+    const response = await fetch(`${apiUrl}/${chunk.join(",")}?batch=1`, {
+      method: "POST",
+      headers: { "content-type": "application/json", ...(apiKey ? { "x-api-key": apiKey } : {}) },
+      body: JSON.stringify(input),
+    });
     const items = await response.json();
     if (!Array.isArray(items) || items.length !== chunk.length) {
       throw new Error(`Unexpected answer (HTTP ${response.status}): ${JSON.stringify(items).slice(0, 200)}`);
@@ -94,6 +96,8 @@ async function main() {
 
   const alsoIndex = process.argv.indexOf("--also");
   const also = alsoIndex === -1 ? [] : (process.argv[alsoIndex + 1] ?? "").split(",").filter((name) => name && !procedures.includes(name));
+  const notReads = also.filter((name) => !/^\w+\.(get|search|list|fetch)[A-Z]\w*$/.test(name));
+  if (notReads.length) throw new Error(`--also only takes names that read, not ${notReads.join(", ")}`);
 
   const results = await probe([...procedures, ...also]);
   const width = Math.max(...procedures.map((name) => name.length));
