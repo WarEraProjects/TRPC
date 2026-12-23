@@ -63,9 +63,9 @@ export type RetryOptions = {
    */
   initialDelayMs?: number;
   /**
-   * Maximum retry delay in milliseconds. Defaults to 5000ms. A 429 or 503 whose
-   * `Retry-After`, or a 429 whose `ratelimit-reset`, asks for a longer wait is returned
-   * without retrying.
+   * Maximum retry delay in milliseconds. Defaults to 5000ms. A 503 whose `Retry-After`
+   * asks for a longer wait is returned without retrying. A 429 that does waits for the
+   * server's next window all the same; such waits add up to a minute per request at most.
    */
   maxDelayMs?: number;
   /**
@@ -121,6 +121,8 @@ const MAX_MAX_BATCH_SIZE = 50;
 const DEFAULT_RETRYABLE_STATUS_CODES = [408, 425, 429, 500, 502, 503, 504];
 // Statuses whose wait the server may announce, see getServerRetryDelayMs.
 const RATE_LIMIT_STATUS_CODES = new Set([429, 503]);
+// The length of the server's rate limit window.
+const WINDOW_MS = 60_000;
 // The runtime reads these to await, serialize or print a value, so they never name a procedure.
 const RESERVED_PROPERTIES = new Set(["then", "toJSON", "toString", "valueOf"]);
 
@@ -525,6 +527,16 @@ function getServerRetryDelayMs(response: Response): number | null {
   return Math.max(0, Number(reset) * 1000);
 }
 
+/** Let go of a body nobody will read. Never awaited: while an unread copy exists, `cancel()` may not settle. */
+async function discardBody(response: Response) {
+  try {
+    await response.body?.cancel();
+  } catch {
+    // A node-fetch body has no `cancel()`. Read to its end, it frees its connection.
+    (response.body as { resume?: () => void } | null)?.resume?.();
+  }
+}
+
 function isAbortError(error: unknown, signal?: AbortSignal | null) {
   return Boolean(signal?.aborted) ||
     (typeof error === "object" && error !== null && (error as { name?: unknown }).name === "AbortError");
@@ -640,6 +652,7 @@ export function createRetryFetch(origFetch: typeof fetch, retry?: TrpcLikeClient
     const url = getFetchUrl(input);
     const signal = getFetchSignal(input, init);
     let attempt = 0;
+    let windowWaitMs = WINDOW_MS;
 
     while (true) {
       let response: Response;
@@ -686,10 +699,14 @@ export function createRetryFetch(origFetch: typeof fetch, retry?: TrpcLikeClient
       ) {
         const nextAttempt = attempt + 1;
         const serverDelayMs = RATE_LIMIT_STATUS_CODES.has(response.status) ? getServerRetryDelayMs(response) : null;
-        // Retrying before the server's window resets would only spend the remaining attempts.
-        if (serverDelayMs !== null && serverDelayMs > options.maxDelayMs) return response;
+        // Retrying before the server's window resets would only spend the remaining attempts. A 429 waits
+        // for it, as queued requests do, but a limit that stays taken must not hold the caller for ever.
+        if (serverDelayMs !== null && serverDelayMs > options.maxDelayMs) {
+          if (response.status !== 429 || serverDelayMs > windowWaitMs) return response;
+          windowWaitMs -= serverDelayMs;
+        }
         const delayMs = Math.max(getRetryDelayMs(options, nextAttempt), serverDelayMs ?? 0);
-        await response.body?.cancel().catch(() => undefined);
+        void discardBody(response);
         options.onRetry?.({
           attempt: nextAttempt,
           maxRetries: options.maxRetries,
@@ -812,7 +829,7 @@ function createJsonErrorFetch(origFetch: typeof fetch): typeof fetch {
     const items = Array.isArray(answer) ? answer : [answer];
     if (items.length > 0 && items.every((item) => isTrpcItem(item, response.ok))) return response;
 
-    await response.body?.cancel().catch(() => undefined);
+    void discardBody(response);
     // The base is only used for a relative `url` option, which a browser resolves itself.
     const url = new URL(getFetchUrl(input), "http://localhost");
     const paths = (url.pathname.split("/").pop() ?? "").split(",").filter(Boolean);

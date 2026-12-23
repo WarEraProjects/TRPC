@@ -141,8 +141,9 @@ short job is done quickly. After that the rest is spread over the remaining time
 the even spacing apart, so a long crawl keeps moving.
 When `ratelimit-remaining` reaches 0 or the server answers 429, the client holds further requests
 until the window ends, or for as long as `Retry-After` asks. Programs that share a key share its
-window, so each of them slows down when another one uses it. A server that sends none of these
-headers gets evenly spaced requests.
+window, so each of them slows down when another one uses it. A request refused because another
+program took the last place waits for the next window and is sent again. A server that sends none
+of these headers gets evenly spaced requests.
 
 Setting `rateLimit` spaces all requests evenly, `60000 / rateLimit` ms apart; the pause on an
 exhausted window still applies.
@@ -186,8 +187,9 @@ try {
 its batch, for headers such as `ratelimit-reset`. Without a usable answer `data` is missing and
 `cause` tells why: a `TimeoutError` after `timeoutMs`, the reason the signal was aborted with (an
 `AbortError` by default), or the network error. A request that failed for a transient reason has
-been retried by then, unless `retry` is `false` or the server asked for a longer wait than
-`retry.maxDelayMs`.
+been retried by then, unless `retry` is `false` or the server asked for too long a wait. After a 503
+that is more than `retry.maxDelayMs`. After a 429 longer waits are accepted too, up to a minute in
+all, because the server's window is that long.
 
 An answer that is not the API's own, such as a gateway's 502 page, also keeps its HTTP status. Its
 `code` is `TOO_MANY_REQUESTS` for a 429 and `INTERNAL_SERVER_ERROR` otherwise.
