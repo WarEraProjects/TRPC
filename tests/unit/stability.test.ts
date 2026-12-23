@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { test } from "node:test";
+import { test, type TestContext } from "node:test";
 import { createAPIClient } from "../../src/index";
 import { createRetryFetch } from "../../src/trpc-client";
 
@@ -13,6 +13,37 @@ function countingFetch(respond: (call: number) => Response | Promise<Response>) 
   return { f, calls: () => calls };
 }
 
+/** Puts the timeouts and both clocks on a mocked time, on which a minute passes at once, until `job` is done. */
+async function onMockedTime<T>(t: TestContext, job: () => Promise<T>): Promise<T> {
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"] });
+  t.mock.method(performance, "now", () => Date.now());
+  const result = job();
+  let running = true;
+  const stop = () => { running = false; };
+  result.then(stop, stop);
+  for (let waited = 0; running; waited += 50) {
+    assert.ok(waited < 300_000, "still not done after five minutes");
+    await new Promise((resolve) => setImmediate(resolve));
+    t.mock.timers.tick(50);
+  }
+  return result;
+}
+
+/** An answer of the live API with its rate limit headers; without `data` its rate limiter's refusal. */
+function windowAnswer(remaining: number, resetSeconds: number, data?: unknown) {
+  return new Response(JSON.stringify(data ? [{ result: { data } }] : { message: "Rate limit exceeded." }), {
+    status: data ? 200 : 429,
+    headers: {
+      "content-type": "application/json",
+      "ratelimit-limit": "100",
+      "ratelimit-policy": "100;w=60",
+      "ratelimit-remaining": String(remaining),
+      "ratelimit-reset": String(resetSeconds),
+      ...(data ? {} : { "retry-after": String(resetSeconds) }),
+    },
+  });
+}
+
 test("409 CONFLICT is not retried", async () => {
   const server = countingFetch(() => new Response("conflict", { status: 409 }));
   const response = await createRetryFetch(server.f, fast)(url, { method: "POST", body: "{}" });
@@ -20,11 +51,85 @@ test("409 CONFLICT is not retried", async () => {
   assert.equal(server.calls(), 1);
 });
 
-test("a 429 whose ratelimit-reset exceeds maxDelayMs is returned without retrying", async () => {
-  const server = countingFetch(() => new Response("slow down", { status: 429, headers: { "ratelimit-reset": "60" } }));
-  const response = await createRetryFetch(server.f, fast)(url, { method: "POST", body: "{}" });
+test("a crawl goes on in the next window when another program has used up this one", async (t) => {
+  const requests: { at: number; body: unknown }[] = [];
+  const client = createAPIClient({
+    fetch: (async (_url, init) => {
+      const call = requests.push({ at: Date.now(), body: init?.body });
+      // The one place left after the second page goes to the other program.
+      if (call === 3) return windowAnswer(0, 33);
+      return windowAnswer(call < 3 ? 3 - call : 99, call < 3 ? 34 : 60, { items: [{}], nextCursor: `v2.${call}` });
+    }) as typeof fetch,
+  });
+  let pages = 0;
+  await onMockedTime(t, async () => {
+    for await (const _ of client.article.getArticlesPaginated({ type: "last", autoPaginate: true, maxPages: 4 })) pages++;
+  });
+  assert.equal(pages, 4);
+  assert.equal(requests.length, 5);
+  assert.equal(requests[3].body, requests[2].body);
+  const wait = requests[3].at - requests[2].at;
+  assert.ok(wait >= 33_000 && wait < 34_000, `the refused page was asked for again after ${wait} ms`);
+});
+
+test("requests refused at the same time are each sent again once and get their own answer", async (t) => {
+  const bodies: string[] = [];
+  const client = createAPIClient({
+    maxBatchSize: 1,
+    fetch: (async (_url, init) => {
+      const body = String(init?.body);
+      const call = bodies.push(body);
+      // Slow enough for all five to be on their way before the first answer.
+      await sleep(5000);
+      if (call > 2 && call < 6) return windowAnswer(0, 30);
+      return windowAnswer(call < 3 ? 2 - call : 99, call < 3 ? 30 : 60, { _id: JSON.parse(body)["0"].countryId });
+    }) as typeof fetch,
+  });
+  const ids = ["a", "b", "c", "d", "e"];
+  const countries = await onMockedTime(t, () =>
+    Promise.all(ids.map((countryId) => client.country.getCountryById({ countryId })))
+  );
+  assert.deepEqual(countries.map((country) => country._id), ids);
+  assert.deepEqual(bodies.slice(5).sort(), bodies.slice(2, 5).sort());
+});
+
+test("a call waits for the next window whatever maxDelayMs is, but no more than a minute in all", async (t) => {
+  const resets = ["40", "20", "60"];
+  const server = countingFetch((call) =>
+    new Response("slow down", { status: 429, headers: { "ratelimit-reset": resets[call - 1] } })
+  );
+  const delays: number[] = [];
+  const response = await onMockedTime(t, () =>
+    createRetryFetch(server.f, { ...fast, maxDelayMs: 100, onRetry: (info) => delays.push(info.delayMs) })(
+      url, { method: "POST", body: "{}" }
+    )
+  );
+  assert.deepEqual(delays, [40_000, 20_000]);
   assert.equal(response.status, 429);
-  assert.equal(server.calls(), 1);
+  assert.equal(server.calls(), 3);
+});
+
+test("a retry does not wait for an unread copy of the failed answer", async (t) => {
+  const copies: Response[] = [];
+  const server = countingFetch((call) => {
+    if (call > 1) return new Response("ok");
+    const failed = new Response("slow down", { status: 429, headers: { "retry-after": "33" } });
+    copies.push(failed.clone());
+    return failed;
+  });
+  const response = await onMockedTime(t, () => createRetryFetch(server.f, fast)(url, { method: "POST", body: "{}" }));
+  assert.equal(response.status, 200);
+});
+
+test("a 429 that asks for more than a minute and a 503 for more than maxDelayMs are returned at once", async (t) => {
+  for (const [status, seconds] of [[429, "61"], [503, "6"]] as const) {
+    const server = countingFetch(() => new Response("no", { status, headers: { "retry-after": seconds } }));
+    const response = await createRetryFetch(server.f, { ...fast, onRetry: () => assert.fail(`${status} was retried`) })(
+      url, { method: "POST", body: "{}" }
+    );
+    assert.equal(response.status, status);
+    assert.equal(server.calls(), 1);
+  }
 });
 
 test("a 429 waits for Retry-After before the retry", async () => {
@@ -55,15 +160,17 @@ test("ratelimit-reset on a 503 is ignored, because the API sends it with every r
 });
 
 test("an abort during the retry wait rejects at once and an AbortError is not retried", async () => {
-  const controller = new AbortController();
-  const server = countingFetch(() => new Response("down", { status: 503 }));
-  const pending = createRetryFetch(server.f, { ...fast, initialDelayMs: 5000 })(
-    url, { method: "POST", body: "{}", signal: controller.signal }
-  );
-  await sleep(10);
-  controller.abort();
-  await assert.rejects(pending, { name: "AbortError" });
-  assert.equal(server.calls(), 1);
+  for (const init of [{ status: 503 }, { status: 429, headers: { "retry-after": "33" } }]) {
+    const controller = new AbortController();
+    const server = countingFetch(() => new Response("down", init));
+    const pending = createRetryFetch(server.f, { ...fast, initialDelayMs: 5000 })(
+      url, { method: "POST", body: "{}", signal: controller.signal }
+    );
+    await sleep(10);
+    controller.abort();
+    await assert.rejects(pending, { name: "AbortError" }, `during the wait after a ${init.status}`);
+    assert.equal(server.calls(), 1);
+  }
 
   const aborting = countingFetch(() => {
     throw new DOMException("aborted", "AbortError");
@@ -260,13 +367,16 @@ test("a response whose body was already read is passed on without a retry", asyn
   assert.equal(server.calls(), 1);
 });
 
-test("a Retry-After given as an HTTP date is honoured", async () => {
-  // HTTP dates have whole seconds, so a minute ahead: longer than maxDelayMs, returned without a retry.
-  const inOneMinute = new Date(Date.now() + 60_000).toUTCString();
-  const server = countingFetch(() => new Response("slow down", { status: 429, headers: { "retry-after": inOneMinute } }));
-
-  const response = await createRetryFetch(server.f, fast)(url, { method: "POST", body: "{}" });
-
-  assert.equal(response.status, 429);
-  assert.equal(server.calls(), 1);
+test("a Retry-After given as an HTTP date is honoured", async (t) => {
+  const server = countingFetch((call) =>
+    call === 1
+      ? new Response("slow down", { status: 429, headers: { "retry-after": new Date(Date.now() + 40_000).toUTCString() } })
+      : new Response("ok")
+  );
+  const delays: number[] = [];
+  const response = await onMockedTime(t, () =>
+    createRetryFetch(server.f, { ...fast, onRetry: (info) => delays.push(info.delayMs) })(url, { method: "POST", body: "{}" })
+  );
+  assert.equal(response.status, 200);
+  assert.deepEqual(delays, [40_000]);
 });

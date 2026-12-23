@@ -8,6 +8,11 @@
   rest is spread over the remaining time. Short jobs finish much sooner: 12 pages one after
   another without a key took 1 to 2 seconds instead of 7 against the live API. An explicit
   `rateLimit` keeps its fixed spacing (#28).
+- A 429 that asks for a longer wait than `retry.maxDelayMs` no longer rejects at once: the request
+  waits for the server's next window and is sent again. Such a 429 used to end a crawl when another
+  program with the same key or address had used the window up. These longer waits add up to a
+  minute per request at most; a 429 that asks for more still rejects, as does every 429 with
+  `retry: false`.
 - Removed `sanction.getPaginated`, which the API no longer serves, together with its types
   `Sanction`, `SanctionData`, `SanctionDestroyedItem`, `SanctionType`,
   `SanctionGetPaginatedInput`, `SanctionGetPaginatedResponse` and `SanctionCustomEndpoints`.
@@ -135,6 +140,8 @@
   fail as "Unable to transform response from server" without either. The headers of such an
   answer, for example `ratelimit-reset`, stay readable on `error.meta.response`.
 - A connection that drops in the middle of a response is retried, like one that drops before it.
+- A retry no longer waits for ever when a custom `fetch` keeps an unread `clone()` of the failed
+  response.
 - `JSON.stringify` and `String()` on the client, for example in a logger, no longer send
   requests, whose unhandled rejection could end a Node process, and `String()` no longer throws.
 - A system clock that is set back no longer stops the request queue.
