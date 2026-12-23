@@ -1,12 +1,17 @@
 # Changelog
 
-## Unreleased
+## 0.6.0
+
+The client is faster and keeps going when another program uses the same limit: a crawl that used
+to end with a 429 now waits for the next window. This release also follows the server's responses
+of 2026-12-22 and adds 23 procedures. Response types changed with the server, and requests are
+spaced and repeated differently by default, hence the minor version bump.
 
 ### Breaking changes
 - Without the `rateLimit` option requests are no longer always `60000 / limit` ms apart. While
   more than half of the requests in the server's window are left they start 50 ms apart, and the
   rest is spread over the remaining time. Short jobs finish much sooner: 12 pages one after
-  another without a key took 1 to 2 seconds instead of 7 against the live API. An explicit
+  another without a key took 0.8 to 1.5 seconds instead of 7 against the live API. An explicit
   `rateLimit` keeps its fixed spacing (#28).
 - A 429 that asks for a longer wait than `retry.maxDelayMs` no longer rejects at once: the request
   waits for the server's next window and is sent again. Such a 429 used to end a crawl when another
