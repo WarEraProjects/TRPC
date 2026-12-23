@@ -141,8 +141,7 @@
   answer, for example `ratelimit-reset`, stay readable on `error.meta.response`.
 - A connection that drops in the middle of a response is retried, like one that drops before it.
 - A retry no longer waits for ever when a custom `fetch` keeps an unread `clone()` of the failed
-  response. With `node-fetch`, whose bodies have no `cancel()`, retries work and a short error page
-  keeps its HTTP status; both failed with "cancel is not a function".
+  response.
 - `JSON.stringify` and `String()` on the client, for example in a logger, no longer send
   requests, whose unhandled rejection could end a Node process, and `String()` no longer throws.
 - A system clock that is set back no longer stops the request queue.

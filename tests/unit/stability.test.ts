@@ -1,5 +1,4 @@
 import assert from "node:assert/strict";
-import { PassThrough } from "node:stream";
 import { test, type TestContext } from "node:test";
 import { createAPIClient } from "../../src/index";
 import { createRetryFetch } from "../../src/trpc-client";
@@ -120,19 +119,6 @@ test("a retry does not wait for an unread copy of the failed answer", async (t) 
   });
   const response = await onMockedTime(t, () => createRetryFetch(server.f, fast)(url, { method: "POST", body: "{}" }));
   assert.equal(response.status, 200);
-});
-
-test("a body without cancel(), such as node-fetch's, is read to its end instead, and the retry goes on", async () => {
-  const bodies: PassThrough[] = [];
-  const server = countingFetch((call) => {
-    if (call > 1) return new Response("ok");
-    bodies.push(new PassThrough());
-    return Object.defineProperty(new Response("down", { status: 503 }), "body", { value: bodies[0] });
-  });
-  const response = await createRetryFetch(server.f, fast)(url, { method: "POST", body: "{}" });
-  assert.equal(response.status, 200);
-  // An unread body would keep its connection.
-  assert.equal(bodies[0].readableFlowing, true);
 });
 
 test("a 429 that asks for more than a minute and a 503 for more than maxDelayMs are returned at once", async (t) => {

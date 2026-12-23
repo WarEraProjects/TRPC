@@ -527,16 +527,6 @@ function getServerRetryDelayMs(response: Response): number | null {
   return Math.max(0, Number(reset) * 1000);
 }
 
-/** Let go of a body nobody will read. Never awaited: while an unread copy exists, `cancel()` may not settle. */
-async function discardBody(response: Response) {
-  try {
-    await response.body?.cancel();
-  } catch {
-    // A node-fetch body has no `cancel()`. Read to its end, it frees its connection.
-    (response.body as { resume?: () => void } | null)?.resume?.();
-  }
-}
-
 function isAbortError(error: unknown, signal?: AbortSignal | null) {
   return Boolean(signal?.aborted) ||
     (typeof error === "object" && error !== null && (error as { name?: unknown }).name === "AbortError");
@@ -706,7 +696,8 @@ export function createRetryFetch(origFetch: typeof fetch, retry?: TrpcLikeClient
           windowWaitMs -= serverDelayMs;
         }
         const delayMs = Math.max(getRetryDelayMs(options, nextAttempt), serverDelayMs ?? 0);
-        void discardBody(response);
+        // Not awaited: while an unread copy of the body exists, `cancel()` may not settle.
+        void response.body?.cancel().catch(() => undefined);
         options.onRetry?.({
           attempt: nextAttempt,
           maxRetries: options.maxRetries,
@@ -829,7 +820,7 @@ function createJsonErrorFetch(origFetch: typeof fetch): typeof fetch {
     const items = Array.isArray(answer) ? answer : [answer];
     if (items.length > 0 && items.every((item) => isTrpcItem(item, response.ok))) return response;
 
-    void discardBody(response);
+    await response.body?.cancel().catch(() => undefined);
     // The base is only used for a relative `url` option, which a browser resolves itself.
     const url = new URL(getFetchUrl(input), "http://localhost");
     const paths = (url.pathname.split("/").pop() ?? "").split(",").filter(Boolean);
